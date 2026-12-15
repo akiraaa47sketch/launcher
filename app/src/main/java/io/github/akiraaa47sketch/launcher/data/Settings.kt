@@ -82,6 +82,14 @@ data class LauncherSettings(
     /** The volume keys show the launcher's glass bar (like the iPhone) instead of the system one. */
     val volumeHud: Boolean = true,
     val volumeSide: VolumeSide = VolumeSide.Left,
+    /** The island around the front camera (like the iPhone), over every app. */
+    val island: Boolean = true,
+    /** What plays, in the island. */
+    val islandMusic: Boolean = true,
+    /** Calls, timers and directions, in the island. */
+    val islandLive: Boolean = true,
+    /** Charging, silent mode and headphones, for a moment. */
+    val islandAlerts: Boolean = true,
 ) {
     val iconScale: Float get() = 0.8f + 0.4f * iconSize
 
@@ -105,6 +113,10 @@ data class LauncherSettings(
         put("drawerStyle", drawerStyle.name)
         put("volumeHud", volumeHud)
         put("volumeSide", volumeSide.name)
+        put("island", island)
+        put("islandMusic", islandMusic)
+        put("islandLive", islandLive)
+        put("islandAlerts", islandAlerts)
     }.toString()
 
     companion object {
@@ -136,6 +148,10 @@ data class LauncherSettings(
                     drawerStyle = runCatching { DrawerStyle.valueOf(o.optString("drawerStyle")) }.getOrDefault(d.drawerStyle),
                     volumeHud = o.optBoolean("volumeHud", d.volumeHud),
                     volumeSide = runCatching { VolumeSide.valueOf(o.optString("volumeSide")) }.getOrDefault(d.volumeSide),
+                    island = o.optBoolean("island", d.island),
+                    islandMusic = o.optBoolean("islandMusic", d.islandMusic),
+                    islandLive = o.optBoolean("islandLive", d.islandLive),
+                    islandAlerts = o.optBoolean("islandAlerts", d.islandAlerts),
                 )
             }.getOrDefault(LauncherSettings())
         }

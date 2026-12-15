@@ -4,8 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.AlarmClock
@@ -22,34 +25,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.akiraaa47sketch.launcher.MainActivity
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.VolumeControl
 import io.github.akiraaa47sketch.launcher.data.VolumeEvent
 import io.github.akiraaa47sketch.launcher.data.VolumeSide
+import io.github.akiraaa47sketch.launcher.island.IslandController
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBar
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBarMetrics
+import io.github.akiraaa47sketch.launcher.util.ComposeOverlay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlin.math.roundToInt
 
 /**
- * Shows the iPhone-style volume bar over every app: an accessibility service (turned
- * on by the user) that sees the volume keys before the apps do. It leaves them alone
- * during calls, with the screen off, while music plays on another device, in camera and
- * alarm apps (where the keys take pictures or snooze) and on the home screen, which
- * shows its own glass bar.
+ * What the launcher shows over every app, from an accessibility service (turned on by
+ * the user): the iPhone-style volume bar and the island around the front camera.
+ *
+ * The service sees the volume keys before the apps do. It leaves them alone during
+ * calls, with the screen off, while music plays on another device, in camera and alarm
+ * apps (where the keys take pictures or snooze) and on the home screen, which shows its
+ * own glass bar. The island is run by [IslandController].
  */
 class VolumeKeyService : AccessibilityService() {
 
@@ -65,6 +64,10 @@ class VolumeKeyService : AccessibilityService() {
     /** The window of the bar while it shows. */
     internal val overlayView: View? get() = overlay?.view
 
+    /** The island, while the service is on. */
+    internal var island: IslandController? = null
+        private set
+
     /** Whether each volume key's last press was taken here (its release goes the same way). */
     private val taken = BooleanArray(2)
 
@@ -73,7 +76,10 @@ class VolumeKeyService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString() ?: return
         // only screens of apps count: not dialogs, keyboards, the notification shade or this bar
-        if (isActivity(pkg, cls)) foreground = pkg
+        if (isActivity(pkg, cls)) {
+            foreground = pkg
+            island?.foregroundChanged(pkg)
+        }
     }
 
     private fun isActivity(pkg: String, cls: String): Boolean = activities.getOrPut("$pkg/$cls") {
@@ -167,13 +173,39 @@ class VolumeKeyService : AccessibilityService() {
         o.remove()
     }
 
-    override fun onUnbind(intent: Intent?): Boolean {
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        island?.stop()
+        val controller = IslandController(this)
+        // the launcher must not fall with the island
+        island = try {
+            controller.start()
+            controller.foregroundChanged(foreground)
+            controller
+        } catch (e: RuntimeException) {
+            runCatching { controller.stop() }
+            null
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        island?.configurationChanged(newConfig)
+    }
+
+    private fun stopAll() {
         hide()
+        island?.stop()
+        island = null
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        stopAll()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        hide()
+        stopAll()
         super.onDestroy()
     }
 
@@ -183,54 +215,24 @@ class VolumeKeyService : AccessibilityService() {
         left: Boolean,
         theme: ThemeColors,
         onHidden: () -> Unit,
-    ) : SavedStateRegistryOwner {
-        private val registry = LifecycleRegistry(this)
-        private val saved = SavedStateRegistryController.create(this)
-        override val lifecycle: Lifecycle get() = registry
-        override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
-
+    ) {
         val events = MutableSharedFlow<VolumeEvent>(
             replay = 1,
             extraBufferCapacity = 8,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
-        private val windows = context.getSystemService(WindowManager::class.java)
-        val view = ComposeView(context)
-        var added = false
-            private set
+        private val window: ComposeOverlay
+        val view: View get() = window.view
+        val added: Boolean get() = window.added
 
         init {
-            saved.performRestore(null)
-            registry.currentState = Lifecycle.State.RESUMED
-            view.setViewTreeLifecycleOwner(this)
-            view.setViewTreeSavedStateRegistryOwner(this)
             val volume = VolumeControl(context)
+            val main = Handler(Looper.getMainLooper())
             // room around the bar for its shadow and for stretching
             val room = 18.dp
-            view.setContent {
-                CompositionLocalProvider(LocalTheme provides theme) {
-                    Box(Modifier.fillMaxSize()) {
-                        VolumeBar(
-                            events = events,
-                            initialLevel = { start },
-                            onSet = volume::set,
-                            left = left,
-                            glass = false,
-                            modifier = Modifier
-                                .align(if (left) Alignment.TopStart else Alignment.TopEnd)
-                                .padding(
-                                    start = if (left) VolumeBarMetrics.Margin else 0.dp,
-                                    end = if (left) 0.dp else VolumeBarMetrics.Margin,
-                                    top = room,
-                                ),
-                            onHidden = { view.post(onHidden) },
-                        )
-                    }
-                }
-            }
             val density = context.resources.displayMetrics.density
             val screenHeight = if (Build.VERSION.SDK_INT >= 30) {
-                windows.currentWindowMetrics.bounds.height()
+                context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.height()
             } else {
                 context.resources.displayMetrics.heightPixels
             }
@@ -248,17 +250,30 @@ class VolumeKeyService : AccessibilityService() {
                 y = (screenHeight * VolumeBarMetrics.Top).roundToInt() - roomPx
                 title = "Volume"
             }
-            runCatching {
-                windows.addView(view, params)
-                added = true
+            window = ComposeOverlay(context, params) {
+                CompositionLocalProvider(LocalTheme provides theme) {
+                    Box(Modifier.fillMaxSize()) {
+                        VolumeBar(
+                            events = events,
+                            initialLevel = { start },
+                            onSet = volume::set,
+                            left = left,
+                            glass = false,
+                            modifier = Modifier
+                                .align(if (left) Alignment.TopStart else Alignment.TopEnd)
+                                .padding(
+                                    start = if (left) VolumeBarMetrics.Margin else 0.dp,
+                                    end = if (left) 0.dp else VolumeBarMetrics.Margin,
+                                    top = room,
+                                ),
+                            onHidden = { main.post(onHidden) },
+                        )
+                    }
+                }
             }
         }
 
-        fun remove() {
-            if (added) runCatching { windows.removeView(view) }
-            added = false
-            registry.currentState = Lifecycle.State.DESTROYED
-        }
+        fun remove() = window.remove()
     }
 
     companion object {

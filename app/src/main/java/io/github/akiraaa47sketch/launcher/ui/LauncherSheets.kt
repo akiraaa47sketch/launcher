@@ -20,15 +20,18 @@ import io.github.akiraaa47sketch.launcher.data.WidgetProvider
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassSettings
 import io.github.akiraaa47sketch.launcher.ui.home.PackageIconImage
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.battery
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.bell
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.calendar
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.check
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.dots
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.download
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.gear
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.handset
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.image
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.island
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.location
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.note
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.palette
@@ -217,6 +220,44 @@ fun SettingsContent(
         trailing = { GlassSwitch(drawerButton) },
         onClick = onDrawerButton,
     )
+    SheetSection("Ilha")
+    SheetRow(
+        "Ilha estilo iPhone", { island(it) },
+        when {
+            !settings.island -> "Desligada"
+            volumeEverywhere -> "Em volta da câmera, por cima de qualquer app"
+            else -> "Em volta da câmera: falta ligar o acesso abaixo"
+        },
+        trailing = { GlassSwitch(settings.island) },
+    ) { update { it.copy(island = !it.island) } }
+    if (settings.island) {
+        if (!volumeEverywhere) {
+            SheetRow(
+                "Ligar a ilha", { info(it) }, "Precisa de um acesso de acessibilidade: toque para ver como",
+                onClick = onVolumeEverywhere,
+            )
+        }
+        SheetRow(
+            "Música", { note(it) }, "A capa e as barrinhas enquanto toca",
+            trailing = { GlassSwitch(settings.islandMusic) },
+        ) { update { it.copy(islandMusic = !it.islandMusic) } }
+        SheetRow(
+            "Chamadas, timers e GPS", { handset(it) }, "O que continua nas notificações, com o tempo correndo",
+            trailing = { GlassSwitch(settings.islandLive) },
+        ) { update { it.copy(islandLive = !it.islandLive) } }
+        SheetRow(
+            "Carregador e modos", { battery(it, 0.6f) }, "Carregando, silencioso e fones, por um instante",
+            trailing = { GlassSwitch(settings.islandAlerts) },
+        ) { update { it.copy(islandAlerts = !it.islandAlerts) } }
+        if (!musicAccess && (settings.islandMusic || settings.islandLive)) {
+            SheetRow(
+                "Acesso às notificações", { bell(it) },
+                "Música, chamadas e timers vêm das notificações: toque para ver como",
+                onClick = onMusic,
+            )
+        }
+        SheetText("Segure ou puxe a ilha para baixo para abrir; toque para ir ao app. Some com o celular deitado.")
+    }
     SheetSection("Volume")
     SheetRow(
         "Volume estilo iPhone", { speaker(it, 0.6f) },
@@ -302,16 +343,17 @@ fun MusicContent(hasAccess: Boolean, onAppInfo: () -> Unit, onAccess: () -> Unit
     Spacer(Modifier.height(8.dp))
 }
 
-/** How to let the volume bar show over the other apps, step by step. */
+/** How to let the volume bar and the island show over the other apps, step by step. */
 @Composable
 fun VolumeContent(isOn: Boolean, onAccessibility: () -> Unit, onAppInfo: () -> Unit) {
     SheetTitle(
-        "Volume em todos os apps",
-        if (isOn) "Ligado: a barra aparece por cima de qualquer app" else "Precisa de um acesso de acessibilidade",
+        "Por cima dos outros apps",
+        if (isOn) "Ligado: o volume e a ilha aparecem em qualquer app" else "Precisa de um acesso de acessibilidade",
     )
     if (isOn) {
         SheetText(
             "Aperte os botões de volume em qualquer app: a barra aparece no lado da tela. " +
+                "A ilha fica em volta da câmera, com a música, as chamadas e os timers. " +
                 "Em câmeras e despertadores os botões continuam com a função normal.",
         )
         Spacer(Modifier.height(8.dp))
@@ -319,11 +361,12 @@ fun VolumeContent(isOn: Boolean, onAccessibility: () -> Unit, onAppInfo: () -> U
         return
     }
     SheetText(
-        "Para a barra aparecer por cima dos outros apps, o Android pede que o Glass Launcher veja os botões " +
-            "de volume (um serviço de acessibilidade). Ele não lê nada do que aparece na tela.",
+        "Para a barra de volume e a ilha aparecerem por cima dos outros apps, o Android pede um serviço de " +
+            "acessibilidade. O Glass Launcher só vê os botões de volume e qual app está aberto: " +
+            "ele não lê nada do que aparece na tela.",
     )
     SheetRow(
-        "1. Ligar \"Volume do Glass Launcher\"", { speaker(it, 0.6f) },
+        "1. Ligar \"Glass Launcher: volume e ilha\"", { island(it) },
         "Em Acessibilidade (às vezes dentro de \"Apps instalados\"), abra e ligue",
         onClick = onAccessibility,
     )

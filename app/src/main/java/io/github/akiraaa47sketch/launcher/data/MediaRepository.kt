@@ -56,8 +56,13 @@ data class MediaState(
     val progress: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 }
 
-/** Follows the active media session (Spotify, YouTube Music, …) and controls it. */
-class MediaRepository(private val context: Context) {
+/**
+ * Follows the active media session (Spotify, YouTube Music, …) and controls it.
+ *
+ * @param remembers whether it keeps the last song, to show it after the player is
+ *   closed (the home screen's card does; the island doesn't need it).
+ */
+class MediaRepository(private val context: Context, private val remembers: Boolean = true) {
 
     private val sessionManager = context.getSystemService(MediaSessionManager::class.java)
     private val listener = ComponentName(context, MediaListenerService::class.java)
@@ -81,6 +86,7 @@ class MediaRepository(private val context: Context) {
 
     /** The card when nothing plays: the last song, so ▶ can bring it back. */
     private fun idleState(hasAccess: Boolean): MediaState {
+        if (!remembers) return MediaState(hasAccess = hasAccess)
         val title = prefs.getString("last_title", null)
         if (title.isNullOrEmpty()) return MediaState(hasAccess = hasAccess, packageName = lastPackage)
         if (rememberedArt == null && artFile.exists()) {
@@ -98,7 +104,7 @@ class MediaRepository(private val context: Context) {
 
     /** Keeps the song that plays, to show it after the player is closed. */
     private fun remember(pkg: String?, title: String, artist: String, art: Bitmap?) {
-        if (title.isEmpty()) return
+        if (!remembers || title.isEmpty()) return
         val track = "$pkg|$title|$artist|${art?.generationId}"
         if (track == savedTrack) return
         savedTrack = track

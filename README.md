@@ -5,8 +5,10 @@ relógio, clima, bateria, música, pesquisa do Google, agenda, previsão, notas,
 widgets de outros apps, apps em blocos de vidro e dock. Apps e widgets mudam de
 lugar arrastando com o dedo, dá para redimensionar e trocar tudo, e o vidro se
 ajusta a qualquer papel de parede. A gaveta organiza os apps em pastas por
-categoria (como a Biblioteca de Apps do iPhone) e os botões de volume mostram
-uma barra de vidro no estilo do iPhone. Funciona no Android 8.0 ou mais novo.
+categoria (como a Biblioteca de Apps do iPhone), os botões de volume mostram
+uma barra de vidro no estilo do iPhone e uma ilha preta em volta da câmera
+mostra a música, as chamadas e os timers por cima de qualquer app. Funciona no
+Android 8.0 ou mais novo.
 
 ![Tela inicial, gaveta de apps e menu de app](docs/preview.jpg)
 
@@ -15,6 +17,8 @@ uma barra de vidro no estilo do iPhone. Funciona no Android 8.0 ou mais novo.
 ![Editando a tela inicial, ajustes do vidro, outro papel de parede e mais widgets](docs/preview-customize.jpg)
 
 ![Arrastando um app, páginas passando como cartas e as opções de animação](docs/preview-drag.jpg)
+
+![A ilha em volta da câmera: música aberta, chamada tocando e os modos pequenos (música, chamada, timer, GPS, carregando e fones)](docs/preview-island.jpg)
 
 ## Instalar no celular
 
@@ -181,8 +185,8 @@ Android pede um serviço de acessibilidade, que só vê os botões de volume e
 qual app está aberto (nada do que aparece na tela). Em **Configurações →
 Volume → Em todos os apps**, siga os passos:
 
-1. Abra **Acessibilidade**, toque em **Volume do Glass Launcher** (às vezes
-   dentro de *Apps instalados*) e ligue.
+1. Abra **Acessibilidade**, toque em **Glass Launcher: volume e ilha** (às
+   vezes dentro de *Apps instalados*) e ligue.
 2. Se aparecer **configuração restrita** (app instalado fora da Play Store,
    Android 13 ou mais novo), abra *Informações do app*, toque em **⋮** →
    **Permitir configurações restritas** e volte ao passo 1.
@@ -190,6 +194,36 @@ Volume → Em todos os apps**, siga os passos:
 Durante chamadas, com a tela apagada, em apps de câmera e despertador (onde os
 botões tiram foto ou adiam o alarme) e quando a música toca em outro aparelho
 (Spotify Connect, Chromecast), os botões continuam com a função normal.
+
+## Ilha (estilo iPhone)
+
+Uma **ilha preta em volta da câmera da frente**, por cima de qualquer app,
+como a do iPhone. Ela fica pequena mostrando o que está acontecendo e se
+transforma com uma animação de mola:
+
+- **Música:** a capa do álbum de um lado e barrinhas dançando do outro. Depois
+  de pausar, ela fica alguns segundos e volta para dentro da câmera.
+- **Chamadas:** quando o celular toca, a ilha abre sozinha com o nome de quem
+  liga e os botões **Recusar** e **Atender**. Durante a chamada, mostra o tempo
+  correndo.
+- **Timers e cronômetros** (do app Relógio e de outros), com o tempo contando, e
+  **GPS** (Google Maps, Waze) com a próxima curva.
+- **Avisos rápidos:** ao ligar o carregador (**Carregando 76%**), ao mudar para
+  silencioso ou vibrar e ao conectar fones Bluetooth ou com fio.
+
+**Segure** ou **puxe para baixo** a ilha para abrir a versão grande (na música:
+capa, barra de progresso, ⏮ ⏯ ⏭ e escolher onde tocar). **Toque** para ir ao
+app, **puxe para cima** ou toque fora para fechar. Ela some com a tela apagada e
+com o celular deitado (vídeos e jogos).
+
+Ela usa o mesmo acesso de acessibilidade do volume (passos acima, em
+**Configurações → Ilha → Ligar a ilha**). Música, chamadas e timers vêm das
+notificações, então precisam também do **acesso a notificações** (o mesmo do
+card de música). Em **Configurações → Ilha** dá para desligar a ilha inteira ou
+só a música, só as chamadas/timers/GPS ou só os avisos.
+
+Ela se encaixa no furo da câmera quando ele fica no meio, em cima; em celulares
+com a câmera no canto (ou sem furo), a ilha fica no meio da barra de status.
 
 ## Desempenho (120 Hz)
 
@@ -208,9 +242,9 @@ na hora, acompanha o dedo e rola sem recriar nada.
 |---|---|
 | Localização | Clima da cidade onde você está. Sem ela, usa a cidade escolhida nas configurações (padrão: Itapetininga). |
 | Agenda | Próximo evento no relógio e o widget de agenda. |
-| Acesso a notificações | Card de música: ver o que está tocando e controlar Spotify, YouTube Music, Deezer etc. |
+| Acesso a notificações | Card de música e ilha: ver o que está tocando (Spotify, YouTube Music, Deezer etc.), chamadas, timers e GPS. |
 | Acesso a todos os arquivos (Android 13+) ou Armazenamento (8.1 a 12) | Usar o papel de parede do celular por trás do vidro. |
-| Acessibilidade (Volume do Glass Launcher) | Barra de volume por cima dos outros apps. Na tela inicial ela funciona sem isso. |
+| Acessibilidade (Glass Launcher: volume e ilha) | Barra de volume e ilha por cima dos outros apps. Na tela inicial a barra de volume funciona sem isso. |
 
 ## Atualizações
 

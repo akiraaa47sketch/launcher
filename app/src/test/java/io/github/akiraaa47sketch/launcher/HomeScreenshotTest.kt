@@ -748,7 +748,7 @@ class HomeScreenshotTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0f, 0f..1f)))
     }
 
-    /** The volume part of the settings, and how to turn it on over the other apps. */
+    /** The island and volume parts of the settings, and how to turn them on over the other apps. */
     @Test
     fun volumeSettings() {
         val settings = LauncherSettings()
@@ -768,6 +768,12 @@ class HomeScreenshotTest {
                 }
             }
         }
+        // the island: on, with its parts, and the way to turn on the access
+        compose.onNodeWithText("Ilha estilo iPhone").performScrollTo()
+        compose.onNodeWithText("Em volta da câmera: falta ligar o acesso abaixo").assertExists()
+        compose.onNodeWithText("Chamadas, timers e GPS").assertExists()
+        compose.onNodeWithText("Carregador e modos").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/island_settings.png")
         compose.onNodeWithText("Volume estilo iPhone").assertExists()
         compose.onNodeWithText("Esquerda").assertExists()
         compose.onNodeWithText("Em todos os apps").performScrollTo()
@@ -775,6 +781,7 @@ class HomeScreenshotTest {
         compose.onNodeWithText("Em todos os apps").performClick()
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/volume_guide.png")
+        compose.onNodeWithText("1. Ligar \"Glass Launcher: volume e ilha\"").assertExists()
         compose.onNodeWithText("2. Se aparecer \"configuração restrita\"").assertExists()
     }
 }
