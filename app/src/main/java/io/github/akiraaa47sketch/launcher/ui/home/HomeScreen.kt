@@ -40,6 +40,7 @@ import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.data.Slot
 import io.github.akiraaa47sketch.launcher.data.Weather
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.dots
@@ -339,7 +340,7 @@ private fun Dock(apps: HomeApps, actions: HomeActions) {
             .padding(start = m.x(dockStart), end = m.x(15f))
             .fillMaxWidth()
             .height(m.y(90f)),
-        shape = RoundedCornerShape(m.s(30f)),
+        shape = GlassShape(m.s(30f)),
         style = GlassStyle.Dock,
         contentAlignment = Alignment.CenterStart,
     ) {

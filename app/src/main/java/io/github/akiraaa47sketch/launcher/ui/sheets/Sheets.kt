@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.home.AppIconImage
 import io.github.akiraaa47sketch.launcher.ui.home.GlassTile
@@ -97,7 +98,7 @@ fun <T : Any> GlassSheet(
                     .fillMaxWidth()
                     // swallow taps so they don't reach the scrim
                     .pointerInput(Unit) { detectTapGestures { } },
-                shape = RoundedCornerShape(30.dp),
+                shape = GlassShape(30.dp),
                 style = GlassStyle.Sheet,
             ) {
                 Column(
@@ -229,7 +230,7 @@ fun SheetTextField(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),
-            shape = RoundedCornerShape(percent = 50),
+            shape = GlassShape.Pill,
             style = GlassStyle.Pill,
             contentAlignment = Alignment.CenterStart,
         ) {

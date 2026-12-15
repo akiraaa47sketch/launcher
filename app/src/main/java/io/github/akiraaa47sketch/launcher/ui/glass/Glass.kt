@@ -1,5 +1,23 @@
 package io.github.akiraaa47sketch.launcher.ui.glass
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.ComposeShader
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.SweepGradient
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.util.LruCache
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -10,86 +28,79 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import io.github.akiraaa47sketch.launcher.ui.theme.Palette
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
+import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
- * What glass elements see through themselves: a blurred copy of the wallpaper,
- * laid out exactly like the sharp one behind them (center crop to the root).
+ * The user's settings for the glass. Every slider goes from 0 to 1 and 0.5 is
+ * the original look.
  */
-@Stable
-class Backdrop(val blurred: ImageBitmap?, val rootSize: IntSize)
-
-val LocalBackdrop = compositionLocalOf { Backdrop(null, IntSize.Zero) }
-
-/** Draws the wallpaper full screen and lets the content draw glass on top of it. */
-@Composable
-fun WallpaperBackdrop(
-    sharp: ImageBitmap?,
-    blurred: ImageBitmap?,
-    modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit,
+@Immutable
+data class GlassSettings(
+    /** How blurred the wallpaper is behind the glass. */
+    val blur: Float = 0.5f,
+    /** How much colour the glass adds (its tint). */
+    val opacity: Float = 0.5f,
+    /** How bright the edges, the glow inside them and the reflections are. */
+    val edges: Float = 0.5f,
+    /** How deep the glow inside the edges goes (how thick the glass looks). */
+    val thickness: Float = 0.5f,
+    /** How round the corners are. */
+    val corners: Float = 0.5f,
+    /** Light bleeding around the edges, the texts and the icons (0 = off). */
+    val bloom: Float = 0f,
+    /** Darkens the wallpaper (0 = as it is). */
+    val dim: Float = 0f,
 ) {
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
-    val backdrop = remember(blurred, rootSize) { Backdrop(blurred, rootSize) }
-    Box(
-        modifier
-            .fillMaxSize()
-            .background(Palette.Background)
-            .onSizeChanged { rootSize = it },
-    ) {
-        if (sharp != null) {
-            Image(
-                bitmap = sharp,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            content()
-        }
-    }
+    val cornerScale: Float get() = 0.25f + 1.5f * corners
 }
 
-/** How a piece of glass looks. */
+/** How a piece of glass looks, before the user's settings and the colour theme are applied. */
 @Immutable
 data class GlassStyle(
     /** Colour laid over the blurred wallpaper. */
@@ -134,185 +145,791 @@ data class GlassStyle(
     }
 }
 
-private val RimViolet = Color(0xFFB98CFF)
-private val RimLavender = Color(0xFFD9C8FF)
-private val RimWhite = Color(0xFFF4EEFF)
-private val SheenColor = Color(0xFFE2D4FF)
-private val TopLightColor = Color(0xFFA27FEA)
+/** Rounded corners of a piece of glass (scaled by the "corners" setting), or a pill. */
+@Immutable
+data class GlassShape(
+    val topStart: Dp,
+    val topEnd: Dp,
+    val bottomEnd: Dp,
+    val bottomStart: Dp,
+    val pill: Boolean = false,
+) {
+    constructor(all: Dp) : this(all, all, all, all)
 
-/** Layers of the soft glow inside the edge (many thin ones, so it fades smoothly). */
-private const val GLOW_STEPS = 14
+    /** Radii in px: top-left, top-right, bottom-right, bottom-left. */
+    fun radii(size: Size, density: Float, scale: Float): FloatArray {
+        val limit = min(size.width, size.height) / 2f
+        if (pill) return FloatArray(4) { limit * min(1f, scale) }
+        return listOf(topStart, topEnd, bottomEnd, bottomStart)
+            .map { (it.value * density * scale).coerceIn(0f, limit) }.toFloatArray()
+    }
 
-/** The fixed highlight of the edge: white at the top-left, violet at the bottom-right. */
-fun rimBrush(size: Size, strength: Float): Brush {
-    fun w(a: Float) = RimWhite.copy(alpha = (a * strength).coerceIn(0f, 1f))
-    fun v(a: Float) = RimViolet.copy(alpha = (a * strength).coerceIn(0f, 1f))
-    fun l(a: Float) = RimLavender.copy(alpha = (a * strength).coerceIn(0f, 1f))
-    return Brush.sweepGradient(
-        0.000f to v(0.55f),
-        0.125f to v(0.70f),
-        0.250f to l(0.55f),
-        0.375f to l(0.80f),
-        0.500f to w(0.90f),
-        0.625f to w(0.75f),
-        0.750f to l(0.30f),
-        0.875f to v(0.30f),
-        1.000f to v(0.55f),
-        center = Offset(size.width / 2f, size.height / 2f),
-    )
+    fun composeShape(scale: Float): Shape =
+        if (pill) {
+            RoundedCornerShape(percent = (50f * min(1f, scale)).roundToInt())
+        } else {
+            RoundedCornerShape(topStart * scale, topEnd * scale, bottomEnd * scale, bottomStart * scale)
+        }
+
+    companion object {
+        val Pill = GlassShape(0.dp, 0.dp, 0.dp, 0.dp, pill = true)
+    }
+}
+
+/** A [GlassStyle] with the settings and the theme applied. */
+internal class ResolvedGlass(style: GlassStyle, settings: GlassSettings, theme: ThemeColors) {
+    private val light = 2f * settings.edges
+    private val color = 2f * settings.opacity
+    private val depth = 0.25f + 1.5f * settings.thickness
+
+    val tint: Int = theme(style.tint).copy(alpha = (style.tint.alpha * color).coerceIn(0f, 0.92f)).toArgb()
+    val sheenColor: Color = theme.sheen
+    val sheen: Float = (style.sheen * light).coerceIn(0f, 1f)
+    val topColor: Color = theme.topLight
+    val topLight: Float = (style.topLight * light).coerceIn(0f, 1f)
+    val topReach: Float = style.topReach
+    val rim: Float = style.rim * light
+    val litRim: Float = (style.litRim * light).coerceIn(0f, 1f)
+    val bevel: Dp = style.bevel * depth
+    val bevelAlpha: Float = (style.bevelAlpha * light).coerceIn(0f, 0.95f)
+    val rimWidth: Dp = style.rimWidth
+    val rimColors: IntArray
+    val bloom: Float = settings.bloom
+
+    init {
+        fun c(base: Color, a: Float) = base.copy(alpha = (a * rim).coerceIn(0f, 1f)).toArgb()
+        val v = theme.rimViolet
+        val l = theme.rimLavender
+        val w = theme.rimWhite
+        rimColors = intArrayOf(
+            c(v, 0.55f), c(v, 0.70f), c(l, 0.55f), c(l, 0.80f), c(w, 0.90f),
+            c(w, 0.75f), c(l, 0.30f), c(v, 0.30f), c(v, 0.55f),
+        )
+    }
+
+    companion object {
+        val Stops = floatArrayOf(0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f)
+    }
 }
 
 /**
- * Brightens and lifts towards lavender: out = gain * c + lumGain * luminance + offset.
- * Used to light the edges of the glass with the wallpaper behind them.
+ * Everything the glass needs to draw itself: the blurred wallpaper (and two
+ * brightened copies that light the edges), the settings and the colours.
+ * A new engine is made whenever one of them changes.
  */
-private fun lightMatrix(gain: Float, lumGain: Float, r: Float, g: Float, b: Float): ColorFilter {
-    val lr = 0.30f * lumGain
-    val lg = 0.59f * lumGain
-    val lb = 0.11f * lumGain
-    return ColorFilter.colorMatrix(
-        ColorMatrix(
+@Stable
+class GlassEngine(
+    internal val backdrop: Bitmap?,
+    internal val glowLit: Bitmap?,
+    internal val rimLit: Bitmap?,
+    val rootSize: IntSize,
+    val settings: GlassSettings,
+    val theme: ThemeColors,
+    private val density: Float,
+) {
+    val cornerScale: Float get() = settings.cornerScale
+
+    private val resolved = HashMap<GlassStyle, ResolvedGlass>()
+
+    internal fun resolve(style: GlassStyle): ResolvedGlass =
+        resolved.getOrPut(style) { ResolvedGlass(style, settings, theme) }
+
+    /** Maps the wallpaper images onto an element whose top-left corner is at [position] (root px). */
+    internal fun backdropMatrix(position: Offset, out: Matrix): Boolean {
+        val image = backdrop ?: return false
+        val rw = rootSize.width.toFloat()
+        val rh = rootSize.height.toFloat()
+        if (rw <= 0f || rh <= 0f) return false
+        val scale = max(rw / image.width, rh / image.height)
+        out.setScale(scale, scale)
+        out.postTranslate((rw - image.width * scale) / 2f - position.x, (rh - image.height * scale) / 2f - position.y)
+        return true
+    }
+
+    /** Glow of texts and icons (Android 12+): a blurred copy added on top of them. */
+    val contentBloom: RenderEffect? =
+        if (Build.VERSION.SDK_INT >= 31 && settings.bloom > 0.01f) bloomEffect(settings.bloom, density) else null
+
+    companion object {
+        val Empty = GlassEngine(null, null, null, IntSize.Zero, GlassSettings(), ThemeColors(), 1f)
+    }
+}
+
+@RequiresApi(31)
+private fun bloomEffect(amount: Float, density: Float): RenderEffect {
+    val radius = (3f + 9f * amount) * density
+    val strength = (0.45f + 0.75f * amount).coerceAtMost(1.2f)
+    val blur = android.graphics.RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL)
+    val weaker = android.graphics.RenderEffect.createColorFilterEffect(
+        android.graphics.ColorMatrixColorFilter(
             floatArrayOf(
-                gain + lr, lg, lb, 0f, r,
-                lr, gain + lg, lb, 0f, g,
-                lr, lg, gain + lb, 0f, b,
-                0f, 0f, 0f, 1f, 0f,
+                1f, 0f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f,
+                0f, 0f, 0f, strength, 0f,
             ),
         ),
+        blur,
     )
+    val content = android.graphics.RenderEffect.createOffsetEffect(0f, 0f)
+    return android.graphics.RenderEffect
+        .createBlendModeEffect(weaker, content, android.graphics.BlendMode.PLUS)
+        .asComposeRenderEffect()
 }
 
-private val RimLight = lightMatrix(1.05f, 1.35f, 34f, 22f, 54f)
-private val GlowLight = lightMatrix(1.2f, 1.1f, 66f, 46f, 98f)
-
-/** Where the blurred wallpaper lies relative to an element at [position]. */
-private fun backdropMatrix(backdrop: Backdrop, image: ImageBitmap, position: Offset): android.graphics.Matrix? {
-    val rw = backdrop.rootSize.width.toFloat()
-    val rh = backdrop.rootSize.height.toFloat()
-    if (rw <= 0f || rh <= 0f) return null
-    val scale = max(rw / image.width, rh / image.height)
-    return android.graphics.Matrix().apply {
-        setScale(scale, scale)
-        postTranslate((rw - image.width * scale) / 2f - position.x, (rh - image.height * scale) / 2f - position.y)
-    }
-}
+val LocalGlassEngine = staticCompositionLocalOf { GlassEngine.Empty }
 
 /**
- * How much light each side of the glass catches: most on the left and the
- * bottom-left, little at the top and top-right (like the reference picture).
+ * Prepares the blurred wallpaper for the glass: darkened by [dim], plus two
+ * brightened copies (`gain * c + lumGain * luminance + lift`) that light the
+ * edges and the glow inside them.
  */
-private fun lightMask(size: Size): android.graphics.Shader {
-    fun a(v: Float) = android.graphics.Color.argb((v * 255).roundToInt(), 255, 255, 255)
-    // angles go clockwise from 3 o'clock
-    return android.graphics.SweepGradient(
-        size.width / 2f, size.height / 2f,
-        intArrayOf(a(0.45f), a(0.55f), a(0.68f), a(0.92f), a(1f), a(0.85f), a(0.34f), a(0.30f), a(0.45f)),
-        floatArrayOf(0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f),
-    )
-}
+object GlassImages {
+    class Set(val backdrop: Bitmap, val glowLit: Bitmap, val rimLit: Bitmap)
 
-/** Paints with the blurred wallpaper as seen from an element, faded by [lightMask]. */
-private class BackdropBrush(
-    private val image: ImageBitmap,
-    private val matrix: android.graphics.Matrix,
-) : ShaderBrush() {
-    override fun createShader(size: Size): Shader {
-        val wallpaper = ImageShader(image, TileMode.Clamp, TileMode.Clamp).also { it.setLocalMatrix(matrix) }
-        return android.graphics.ComposeShader(wallpaper, lightMask(size), android.graphics.PorterDuff.Mode.DST_IN)
+    fun build(blurred: Bitmap, dim: Float, theme: ThemeColors): Set {
+        val w = blurred.width
+        val h = blurred.height
+        val src = IntArray(w * h)
+        blurred.getPixels(src, 0, w, 0, 0, w, h)
+        val keep = 1f - dim.coerceIn(0f, 0.9f)
+        val base = IntArray(w * h)
+        val glow = IntArray(w * h)
+        val rim = IntArray(w * h)
+        val gl = theme.glowLift
+        val rl = theme.rimLift
+        val glr = gl.red * 255f
+        val glg = gl.green * 255f
+        val glb = gl.blue * 255f
+        val rlr = rl.red * 255f
+        val rlg = rl.green * 255f
+        val rlb = rl.blue * 255f
+        for (i in src.indices) {
+            val c = src[i]
+            val r = ((c shr 16) and 0xFF) * keep
+            val g = ((c shr 8) and 0xFF) * keep
+            val b = (c and 0xFF) * keep
+            val lum = 0.30f * r + 0.59f * g + 0.11f * b
+            base[i] = argb(r, g, b)
+            glow[i] = argb(1.2f * r + 1.1f * lum + glr, 1.2f * g + 1.1f * lum + glg, 1.2f * b + 1.1f * lum + glb)
+            rim[i] = argb(1.05f * r + 1.35f * lum + rlr, 1.05f * g + 1.35f * lum + rlg, 1.05f * b + 1.35f * lum + rlb)
+        }
+        fun bitmap(px: IntArray) = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(px, 0, w, 0, 0, w, h)
+        }
+        return Set(bitmap(base), bitmap(glow), bitmap(rim))
+    }
+
+    private fun argb(r: Float, g: Float, b: Float): Int {
+        val ri = r.roundToInt().coerceIn(0, 255)
+        val gi = g.roundToInt().coerceIn(0, 255)
+        val bi = b.roundToInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
     }
 }
 
-/** Draws the part of the blurred wallpaper that lies behind an element at [position]. */
-fun DrawScope.drawBackdrop(backdrop: Backdrop, position: Offset) {
-    val image = backdrop.blurred ?: return
-    val rw = backdrop.rootSize.width.toFloat()
-    val rh = backdrop.rootSize.height.toFloat()
-    if (rw <= 0f || rh <= 0f) return
-    val scale = max(rw / image.width, rh / image.height)
-    val dw = image.width * scale
-    val dh = image.height * scale
-    drawImage(
-        image = image,
-        srcOffset = IntOffset.Zero,
-        srcSize = IntSize(image.width, image.height),
-        dstOffset = IntOffset(((rw - dw) / 2f - position.x).roundToInt(), ((rh - dh) / 2f - position.y).roundToInt()),
-        dstSize = IntSize(dw.roundToInt(), dh.roundToInt()),
-        filterQuality = FilterQuality.Low,
-    )
-}
-
 /**
- * A piece of thick glass: the blurred wallpaper behind it with a violet tint and
- * a sheen; inside the edge a soft glow, and on the edge a thin rim, both lit by
- * the wallpaper behind them, so they shine where a bright band passes.
+ * Draws the wallpaper full screen and lets the content draw glass on top of it.
+ * [blurred] is a small blurred copy of [sharp].
  */
 @Composable
-private fun GlassModifier(shape: Shape, style: GlassStyle): Modifier {
-    val backdrop = LocalBackdrop.current
-    val position = remember { mutableStateOf(Offset.Zero) }
-    return Modifier
-        .onGloballyPositioned { position.value = it.positionInRoot() }
-        .drawWithCache {
-            val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
-            val rim = rimBrush(size, style.rim)
-            val bevel = style.bevel.toPx()
-            val rimStroke = Stroke(style.rimWidth.toPx())
-            val diagonal = Brush.linearGradient(
-                0f to SheenColor.copy(alpha = style.sheen),
-                0.45f to SheenColor.copy(alpha = style.sheen * 0.2f),
-                1f to Color.Transparent,
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
+fun WallpaperBackdrop(
+    sharp: ImageBitmap?,
+    blurred: Bitmap?,
+    modifier: Modifier = Modifier,
+    settings: GlassSettings = GlassSettings(),
+    theme: ThemeColors = ThemeColors(),
+    content: @Composable BoxScope.() -> Unit,
+) {
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current.density
+    val images = remember(blurred, settings.dim, theme) {
+        blurred?.let { GlassImages.build(it, settings.dim, theme) }
+    }
+    val engine = remember(images, rootSize, settings, theme, density) {
+        GlassEngine(images?.backdrop, images?.glowLit, images?.rimLit, rootSize, settings, theme, density)
+    }
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(theme.background)
+            .onSizeChanged { rootSize = it },
+    ) {
+        if (sharp != null) {
+            val dim = settings.dim
+            Image(
+                bitmap = sharp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        drawContent()
+                        if (dim > 0f) drawRect(Color.Black.copy(alpha = dim.coerceIn(0f, 0.9f)))
+                    },
             )
-            val top = Brush.verticalGradient(
-                0f to TopLightColor.copy(alpha = style.topLight),
-                style.topReach * 0.45f to TopLightColor.copy(alpha = style.topLight * 0.55f),
-                style.topReach to Color.Transparent,
-                startY = 0f,
-                endY = size.height,
-            )
-            // Equal layers whose depths crowd towards the edge: together they give
-            // a glow of [bevelAlpha] at the rim that fades out over [bevel].
-            val stepAlpha = 1f - (1f - style.bevelAlpha.coerceIn(0f, 0.95f)).pow(1f / GLOW_STEPS)
-            val glow = List(GLOW_STEPS) { i ->
-                Stroke(2f * bevel * ((GLOW_STEPS - i) / GLOW_STEPS.toFloat()).pow(1.6f))
+        }
+        CompositionLocalProvider(LocalGlassEngine provides engine, LocalTheme provides theme) {
+            content()
+        }
+    }
+}
+
+// ------------------------------------------------------------------ masks
+
+/** What the masks of one piece of glass depend on (sizes in quarter px, strengths in thousandths). */
+internal data class MaskKey(
+    val w: Int,
+    val h: Int,
+    val radii: List<Int>,
+    val bevel: Int,
+    val bevelAlpha: Int,
+    val rimWidth: Int,
+    val litRim: Int,
+    val bloomSigma: Int,
+    val bloomAlpha: Int,
+)
+
+/**
+ * Alpha masks of one piece of glass, drawn with the lit wallpaper as the
+ * paint's shader (an alpha-only bitmap takes the colour of the shader):
+ * the glow inside the edge, the lit rim and the bloom around it.
+ */
+internal class MaskSet(
+    /** Size in px of the glass the masks were made for. */
+    val width: Float,
+    val height: Float,
+    val glow: Bitmap,
+    val rim: Bitmap,
+    val rimPad: Int,
+    val bloom: Bitmap?,
+    val bloomPad: Int,
+) {
+    val bytes: Int = glow.allocationByteCount + rim.allocationByteCount + (bloom?.allocationByteCount ?: 0)
+}
+
+internal object GlassMasks {
+
+    private val cache = object : LruCache<MaskKey, MaskSet>(40 * 1024 * 1024) {
+        override fun sizeOf(key: MaskKey, value: MaskSet) = value.bytes
+    }
+
+    fun get(key: MaskKey): MaskSet = cache.get(key) ?: build(key).also { cache.put(key, it) }
+
+    fun peek(key: MaskKey): MaskSet? = cache.get(key)
+
+    fun clear() = cache.evictAll()
+
+    /** Builds every mask on the calling thread (screenshot tests). */
+    @Volatile
+    var synchronous = false
+
+    private val waiting = HashMap<MaskKey, MutableList<() -> Unit>>()
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY + Process.THREAD_PRIORITY_LESS_FAVORABLE)
+            task.run()
+        }, "glass-masks").apply { isDaemon = true }
+    }
+
+    /**
+     * Builds the masks on a background thread and calls [onReady] on the main
+     * thread. Requests nobody waits for any more (see [cancel]) are skipped.
+     */
+    fun request(key: MaskKey, onReady: () -> Unit) {
+        synchronized(waiting) {
+            val list = waiting[key]
+            if (list != null) {
+                list += onReady
+                return
             }
-            onDrawBehind {
-                val image = backdrop.blurred
-                val lit = image?.let { backdropMatrix(backdrop, it, position.value) }?.let { BackdropBrush(image, it) }
-                clipPath(path) {
-                    drawBackdrop(backdrop, position.value)
-                    drawRect(style.tint)
-                    drawRect(diagonal)
-                    drawRect(top)
-                    if (lit != null) {
-                        for (stroke in glow) drawPath(path, lit, alpha = stepAlpha, style = stroke, colorFilter = GlowLight)
-                    }
+            waiting[key] = mutableListOf(onReady)
+        }
+        worker.execute {
+            val wanted = synchronized(waiting) {
+                val list = waiting[key]
+                if (list.isNullOrEmpty()) waiting.remove(key)
+                !list.isNullOrEmpty()
+            }
+            if (!wanted) return@execute
+            if (cache.get(key) == null) cache.put(key, build(key))
+            val listeners = synchronized(waiting) { waiting.remove(key) } ?: return@execute
+            main.post { listeners.forEach { it() } }
+        }
+    }
+
+    fun cancel(key: MaskKey, onReady: () -> Unit) {
+        synchronized(waiting) { waiting[key]?.remove(onReady) }
+    }
+
+    /** Layers of the glow of the original drawing (14 strokes), now evaluated exactly per pixel. */
+    private const val STEPS = 14f
+    private const val LUT = 1024
+
+    /** The bloom mask has a quarter of the resolution of the glass. */
+    const val BLOOM_SCALE = 4
+
+    /**
+     * How much light each side catches: most on the left and the bottom-left,
+     * little at the top and the top-right. Values every 45°, clockwise from 3 o'clock.
+     */
+    private val LIGHT = floatArrayOf(0.45f, 0.55f, 0.68f, 0.92f, 1f, 0.85f, 0.34f, 0.30f, 0.45f)
+
+    private fun light(dx: Float, dy: Float): Float {
+        var t = atan2Fast(dy, dx) / (2f * Math.PI.toFloat())
+        if (t < 0f) t += 1f
+        val x = t * 8f
+        val i = x.toInt().coerceIn(0, 7)
+        val f = x - i
+        return LIGHT[i] + (LIGHT[i + 1] - LIGHT[i]) * f
+    }
+
+    /** atan2 within ~0.0015 rad, plenty for a soft gradient. */
+    private fun atan2Fast(y: Float, x: Float): Float {
+        val ax = abs(x)
+        val ay = abs(y)
+        if (ax < 1e-6f && ay < 1e-6f) return 0f
+        val a = min(ax, ay) / max(ax, ay)
+        val s = a * a
+        var r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a
+        if (ay > ax) r = 1.57079637f - r
+        if (x < 0f) r = 3.14159274f - r
+        return if (y < 0f) -r else r
+    }
+
+    /** Signed distance to a rounded rectangle (0,0)-(w,h), negative inside. Radii: tl, tr, br, bl. */
+    private fun sdf(px: Float, py: Float, w: Float, h: Float, r: FloatArray): Float {
+        val cx = w / 2f
+        val cy = h / 2f
+        val dx = px - cx
+        val dy = py - cy
+        val rad = if (dx < 0f) (if (dy < 0f) r[0] else r[3]) else (if (dy < 0f) r[1] else r[2])
+        val qx = abs(dx) - (cx - rad)
+        val qy = abs(dy) - (cy - rad)
+        val ox = max(qx, 0f)
+        val oy = max(qy, 0f)
+        return sqrt(ox * ox + oy * oy) + min(max(qx, qy), 0f) - rad
+    }
+
+    private fun alphaBitmap(w: Int, h: Int, fill: (ByteArray, Int) -> Unit): Bitmap {
+        val bitmap = Bitmap.createBitmap(max(1, w), max(1, h), Bitmap.Config.ALPHA_8)
+        val stride = bitmap.rowBytes
+        val bytes = ByteArray(stride * bitmap.height)
+        fill(bytes, stride)
+        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
+        return bitmap
+    }
+
+    /**
+     * Visits the pixels of a mask of ([iw] + 2 [pad]) x ([ih] + 2 [pad]) px that
+     * can be less than [inside] px inside the edge; the rest of the inside is skipped.
+     * [px], [py] are the pixel's centre relative to the glass.
+     */
+    private inline fun forEdgePixels(
+        iw: Int,
+        ih: Int,
+        pad: Int,
+        w: Float,
+        h: Float,
+        maxRadius: Float,
+        inside: Float,
+        visit: (x: Int, y: Int, px: Float, py: Float) -> Unit,
+    ) {
+        val margin = inside + maxRadius + 1f
+        val x0 = margin
+        val x1 = w - margin
+        val y0 = margin
+        val y1 = h - margin
+        val skipTo = ceil(x1 + pad).toInt()
+        for (y in 0 until ih + 2 * pad) {
+            val py = y - pad + 0.5f
+            val middleRow = py > y0 && py < y1 && x1 > x0
+            var x = 0
+            while (x < iw + 2 * pad) {
+                val px = x - pad + 0.5f
+                if (middleRow && px > x0 && px < x1) {
+                    x = max(x + 1, skipTo)
+                    continue
                 }
-                if (lit != null) drawPath(path, lit, alpha = style.litRim, style = rimStroke, colorFilter = RimLight)
-                drawPath(path, rim, style = rimStroke)
+                visit(x, y, px, py)
+                x++
             }
         }
+    }
+
+    private fun build(key: MaskKey): MaskSet {
+        val w = key.w / 4f
+        val h = key.h / 4f
+        val iw = ceil(w).toInt()
+        val ih = ceil(h).toInt()
+        val radii = FloatArray(4) { key.radii[it] / 4f }
+        val maxRadius = radii.max()
+        val bevel = max(0.5f, key.bevel / 4f)
+        val bevelAlpha = key.bevelAlpha / 1000f
+        val cx = w / 2f
+        val cy = h / 2f
+
+        // glow inside the edge: 14 equal layers whose depths crowd towards the edge,
+        // so a pixel at depth d is covered by 14 (1 - (d / bevel)^0.625) of them
+        val step = 1f - (1f - bevelAlpha).pow(1f / STEPS)
+        val glow = alphaBitmap(iw, ih) { out, stride ->
+            if (step <= 0f) return@alphaBitmap
+            val layersLut = FloatArray(LUT + 1) { STEPS * (1f - (it / LUT.toFloat()).pow(0.625f)) }
+            val lnLut = FloatArray(LUT + 1) { ln(1f - step * (it / LUT.toFloat())) }
+            forEdgePixels(iw, ih, 0, w, h, maxRadius, bevel) { x, y, px, py ->
+                val s = sdf(px, py, w, h, radii)
+                val d = -s
+                if (s < 0.5f && d < bevel) {
+                    val cover = min(1f, 0.5f - s)
+                    val layers = layersLut[(max(d, 0f) / bevel * LUT).toInt().coerceIn(0, LUT)]
+                    val m = light(px - cx, py - cy)
+                    val a = (1f - exp(layers * lnLut[(m * LUT + 0.5f).toInt().coerceIn(0, LUT)])) * cover
+                    out[y * stride + x] = (a * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                }
+            }
+        }
+
+        // rim lit by the wallpaper: a stroke centred on the edge
+        val rimWidth = key.rimWidth / 4f
+        val litRim = key.litRim / 1000f
+        val rimPad = ceil(rimWidth / 2f + 1f).toInt()
+        val rim = alphaBitmap(iw + 2 * rimPad, ih + 2 * rimPad) { out, stride ->
+            if (litRim <= 0f) return@alphaBitmap
+            val half = rimWidth / 2f
+            forEdgePixels(iw, ih, rimPad, w, h, maxRadius, half + 1f) { x, y, px, py ->
+                val s = sdf(px, py, w, h, radii)
+                val cover = (half + 0.5f - abs(s)).coerceIn(0f, 1f)
+                if (cover > 0f) {
+                    val a = litRim * light(px - cx, py - cy) * cover
+                    out[y * stride + x] = (a * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                }
+            }
+        }
+
+        // bloom: light bleeding around the edge. It is soft, so it is computed at a
+        // quarter of the resolution and drawn scaled up.
+        val sigma = key.bloomSigma / 4f
+        val bloomAlpha = key.bloomAlpha / 1000f
+        var bloomPad = 0
+        val bloom = if (sigma > 0f && bloomAlpha > 0f) {
+            bloomPad = ceil(2.6f * sigma / BLOOM_SCALE).toInt() * BLOOM_SCALE
+            val inner = 0.55f * sigma
+            val bw = (iw + 2 * bloomPad + BLOOM_SCALE - 1) / BLOOM_SCALE
+            val bh = (ih + 2 * bloomPad + BLOOM_SCALE - 1) / BLOOM_SCALE
+            val expLut = FloatArray(LUT + 1) { exp(-(it / LUT.toFloat() * 2.6f).let { t -> t * t }) }
+            alphaBitmap(bw, bh) { out, stride ->
+                for (y in 0 until bh) {
+                    val py = (y + 0.5f) * BLOOM_SCALE - bloomPad
+                    for (x in 0 until bw) {
+                        val px = (x + 0.5f) * BLOOM_SCALE - bloomPad
+                        val s = sdf(px, py, w, h, radii)
+                        val t = if (s > 0f) s / sigma else -s / inner
+                        if (t <= 2.6f) {
+                            val falloff = expLut[(t / 2.6f * LUT).toInt().coerceIn(0, LUT)]
+                            val a = bloomAlpha * falloff * (0.35f + 0.65f * light(px - cx, py - cy))
+                            out[y * stride + x] = (a * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                        }
+                    }
+                }
+            }
+        } else {
+            null
+        }
+        return MaskSet(w, h, glow, rim, rimPad, bloom, bloomPad)
+    }
+}
+
+// ------------------------------------------------------------------ drawing
+
+/** Everything one piece of glass of a given size needs to draw; rebuilt when the size changes. */
+private class GlassPainter(
+    val engine: GlassEngine,
+    shape: GlassShape,
+    style: GlassStyle,
+    val size: Size,
+    val density: Float,
+) {
+    private val glass = engine.resolve(style)
+    private val path = Path()
+    private val matrix = Matrix()
+    private var matrixFor: Offset? = null
+
+    private val backdropShader = engine.backdrop?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    private val glowShader = engine.glowLit?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    private val rimShader = engine.rimLit?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    private val bloomShader = engine.rimLit?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+
+    /** The blurred wallpaper with the tint over it, in one pass. */
+    private val backdropPaint = backdropShader?.let { s ->
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = s
+            colorFilter = PorterDuffColorFilter(glass.tint, PorterDuff.Mode.SRC_OVER)
+        }
+    }
+    private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glass.tint }
+
+    /** The sheen from the top-left and the light falling on the top, in one pass. */
+    private val lightPaint: Paint?
+    private val glowPaint = glowShader?.let { s -> Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = s } }
+    private val rimLitPaint = rimShader?.let { s -> Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = s } }
+    private val bloomPaint = bloomShader?.let { s -> Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = s } }
+    private val rimPaint: Paint?
+    val maskKey: MaskKey
+
+    init {
+        val w = size.width
+        val h = size.height
+        val radii = shape.radii(size, density, engine.cornerScale)
+        path.addRoundRect(
+            RectF(0f, 0f, w, h),
+            floatArrayOf(radii[0], radii[0], radii[1], radii[1], radii[2], radii[2], radii[3], radii[3]),
+            Path.Direction.CW,
+        )
+        val sheen = if (glass.sheen > 0f) {
+            LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(
+                    glass.sheenColor.copy(alpha = glass.sheen).toArgb(),
+                    glass.sheenColor.copy(alpha = glass.sheen * 0.2f).toArgb(),
+                    Color.Transparent.toArgb(),
+                ),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        } else {
+            null
+        }
+        val top = if (glass.topLight > 0f) {
+            LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(
+                    glass.topColor.copy(alpha = glass.topLight).toArgb(),
+                    glass.topColor.copy(alpha = glass.topLight * 0.55f).toArgb(),
+                    Color.Transparent.toArgb(),
+                ),
+                floatArrayOf(0f, glass.topReach * 0.45f, glass.topReach),
+                Shader.TileMode.CLAMP,
+            )
+        } else {
+            null
+        }
+        val light: Shader? = when {
+            sheen != null && top != null -> ComposeShader(sheen, top, PorterDuff.Mode.SRC_OVER)
+            else -> sheen ?: top
+        }
+        lightPaint = light?.let { Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = it } }
+        val rimWidthPx = glass.rimWidth.value * density
+        rimPaint = if (glass.rim > 0f) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = rimWidthPx
+                shader = SweepGradient(w / 2f, h / 2f, glass.rimColors, ResolvedGlass.Stops)
+            }
+        } else {
+            null
+        }
+        val bloom = glass.bloom
+        maskKey = MaskKey(
+            w = (w * 4f).roundToInt(),
+            h = (h * 4f).roundToInt(),
+            radii = radii.map { (it * 4f).roundToInt() },
+            bevel = (glass.bevel.value * density * 4f).roundToInt(),
+            bevelAlpha = (glass.bevelAlpha * 1000f).roundToInt(),
+            rimWidth = (rimWidthPx * 4f).roundToInt(),
+            litRim = (glass.litRim * 1000f).roundToInt(),
+            bloomSigma = if (bloom > 0.01f) ((3f + 9f * bloom) * density * 4f).roundToInt() else 0,
+            bloomAlpha = if (bloom > 0.01f) ((0.22f + 0.5f * bloom) * 1000f).roundToInt() else 0,
+        )
+    }
+
+    private val dst = RectF()
+
+    fun matches(engine: GlassEngine, size: Size, density: Float) =
+        engine === this.engine && size == this.size && density == this.density
+
+    /**
+     * Draws the glass at [position] (root px). [masks] can have been made for
+     * another size (while the right ones are being built): they are stretched.
+     */
+    fun draw(canvas: android.graphics.Canvas, position: Offset, masks: MaskSet?) {
+        if (position != matrixFor) {
+            matrixFor = position
+            if (engine.backdropMatrix(position, matrix)) {
+                backdropShader?.setLocalMatrix(matrix)
+                glowShader?.setLocalMatrix(matrix)
+                rimShader?.setLocalMatrix(matrix)
+                bloomShader?.setLocalMatrix(matrix)
+            }
+        }
+        val hasBackdrop = engine.backdrop != null && engine.rootSize.width > 0
+        val fill = if (hasBackdrop) backdropPaint ?: tintPaint else tintPaint
+        canvas.drawPath(path, fill)
+        lightPaint?.let { canvas.drawPath(path, it) }
+        if (hasBackdrop && masks != null) {
+            val sx = size.width / masks.width
+            val sy = size.height / masks.height
+            glowPaint?.let { drawMask(canvas, masks.glow, 0f, 1, sx, sy, it) }
+            rimLitPaint?.let { drawMask(canvas, masks.rim, masks.rimPad.toFloat(), 1, sx, sy, it) }
+        }
+        rimPaint?.let { canvas.drawPath(path, it) }
+        if (hasBackdrop && masks != null) {
+            val bloom = masks.bloom
+            if (bloom != null) {
+                bloomPaint?.let {
+                    val sx = size.width / masks.width
+                    val sy = size.height / masks.height
+                    drawMask(canvas, bloom, masks.bloomPad.toFloat(), GlassMasks.BLOOM_SCALE, sx, sy, it)
+                }
+            }
+        }
+    }
+
+    /** Draws a mask whose top-left pixel is [pad] px above and left of the glass, [scale] px per pixel. */
+    private fun drawMask(
+        canvas: android.graphics.Canvas,
+        mask: Bitmap,
+        pad: Float,
+        scale: Int,
+        sx: Float,
+        sy: Float,
+        paint: Paint,
+    ) {
+        dst.set(-pad * sx, -pad * sy, (mask.width * scale - pad) * sx, (mask.height * scale - pad) * sy)
+        canvas.drawBitmap(mask, null, dst, paint)
+    }
+}
+
+private class GlassNode(
+    var engine: GlassEngine,
+    var shape: GlassShape,
+    var style: GlassStyle,
+) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
+
+    private var position = Offset.Zero
+    private var painter: GlassPainter? = null
+
+    /** The masks drawn last time: drawn again (stretched) while the new ones are built. */
+    private var shown: MaskSet? = null
+    private var waitingFor: MaskKey? = null
+    private val onMasksReady: () -> Unit = { if (isAttached) invalidateDraw() }
+
+    fun update(engine: GlassEngine, shape: GlassShape, style: GlassStyle) {
+        if (engine === this.engine && shape == this.shape && style == this.style) return
+        this.engine = engine
+        this.shape = shape
+        this.style = style
+        painter = null
+        invalidateDraw()
+    }
+
+    override fun onDetach() {
+        stopWaiting()
+    }
+
+    private fun stopWaiting() {
+        waitingFor?.let { GlassMasks.cancel(it, onMasksReady) }
+        waitingFor = null
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        val p = coordinates.positionInRoot()
+        if (p != position) {
+            position = p
+            invalidateDraw()
+        }
+    }
+
+    private fun masksFor(key: MaskKey): MaskSet? {
+        val ready = GlassMasks.peek(key)
+        if (ready != null) {
+            stopWaiting()
+            return ready
+        }
+        // The first time there is nothing to show meanwhile: build them right away.
+        if (shown == null || GlassMasks.synchronous) {
+            stopWaiting()
+            return GlassMasks.get(key)
+        }
+        if (waitingFor != key) {
+            stopWaiting()
+            waitingFor = key
+            GlassMasks.request(key, onMasksReady)
+        }
+        return null
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (size.width >= 1f && size.height >= 1f) {
+            var p = painter
+            if (p == null || !p.matches(engine, size, density)) {
+                p = GlassPainter(engine, shape, style, size, density)
+                painter = p
+            }
+            masksFor(p.maskKey)?.let { shown = it }
+            p.draw(drawContext.canvas.nativeCanvas, position, shown)
+        }
+        drawContent()
+    }
+}
+
+private class GlassElement(
+    val engine: GlassEngine,
+    val shape: GlassShape,
+    val style: GlassStyle,
+) : ModifierNodeElement<GlassNode>() {
+    override fun create() = GlassNode(engine, shape, style)
+    override fun update(node: GlassNode) = node.update(engine, shape, style)
+    override fun equals(other: Any?) =
+        other is GlassElement && other.engine === engine && other.shape == shape && other.style == style
+
+    override fun hashCode(): Int = (System.identityHashCode(engine) * 31 + shape.hashCode()) * 31 + style.hashCode()
+    override fun InspectorInfo.inspectableProperties() {
+        name = "glass"
+    }
+}
+
+/** Paints the glass behind the content of the element. */
+fun Modifier.glass(engine: GlassEngine, shape: GlassShape, style: GlassStyle): Modifier =
+    this then GlassElement(engine, shape, style)
+
+/**
+ * The content of a piece of glass gets its own layer, kept as a texture while it
+ * doesn't change (scrolling then just moves it), with the bloom applied to it.
+ */
+fun Modifier.glassContent(engine: GlassEngine, bloom: Boolean = true): Modifier = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+    renderEffect = if (bloom) engine.contentBloom else null
 }
 
 /** A Box made of glass. */
 @Composable
 fun GlassBox(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: GlassShape = GlassShape(24.dp),
     style: GlassStyle = GlassStyle.Card,
     contentAlignment: Alignment = Alignment.TopStart,
+    bloom: Boolean = true,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    val engine = LocalGlassEngine.current
+    val outline = remember(shape, engine.cornerScale) { shape.composeShape(engine.cornerScale) }
     Box(
-        modifier = modifier.then(
-            if (style.elevation > 0.dp) {
-                Modifier.shadow(style.elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            } else {
-                Modifier
-            },
-        ).then(GlassModifier(shape, style)),
-        contentAlignment = contentAlignment,
-        content = content,
-    )
+        modifier = modifier
+            .then(
+                if (style.elevation > 0.dp) {
+                    Modifier.shadow(style.elevation, outline, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                } else {
+                    Modifier
+                },
+            )
+            .glass(engine, shape, style),
+        propagateMinConstraints = true,
+    ) {
+        Box(Modifier.glassContent(engine, bloom), contentAlignment = contentAlignment, content = content)
+    }
 }
+
+/** The corner radius of the glass for a design radius, with the user's "corners" setting. */
+@Composable
+fun cornerRadius(design: Dp): Dp = design * LocalGlassEngine.current.cornerScale

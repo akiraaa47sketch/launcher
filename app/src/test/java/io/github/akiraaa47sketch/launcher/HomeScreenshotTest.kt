@@ -96,10 +96,10 @@ class HomeScreenshotTest {
         packageName = "com.spotify.music",
     )
 
-    private fun wallpaper(): Pair<ImageBitmap, ImageBitmap> {
+    private fun wallpaper(): Pair<ImageBitmap, android.graphics.Bitmap> {
         val options = BitmapFactory.Options().apply { inScaled = false }
         val bitmap = BitmapFactory.decodeResource(compose.activity.resources, R.drawable.wallpaper_default, options)
-        return bitmap.asImageBitmap() to Blur.blurred(bitmap).asImageBitmap()
+        return bitmap.asImageBitmap() to Blur.blurred(bitmap)
     }
 
     private fun render(content: @Composable () -> Unit) {

@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -254,7 +255,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
         LocalIconSource provides vm.icons,
         LocalIconVersion provides iconVersion,
     ) {
-        WallpaperBackdrop(sharp = wallpaper?.sharp, blurred = wallpaper?.blurred) {
+        WallpaperBackdrop(sharp = wallpaper?.sharp, blurred = wallpaper?.blurred?.asAndroidBitmap()) {
             HomeScreen(
                 apps = home,
                 now = now,

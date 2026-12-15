@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.TextUnit
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.data.LocalIconSource
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.plus
@@ -113,7 +114,7 @@ fun GlassTile(
         modifier = modifier
             .size(size)
             .pressable(onLongClick = onLongClick, pressedScale = 0.9f, onClick = onClick),
-        shape = RoundedCornerShape(size * 0.31f),
+        shape = GlassShape(size * 0.31f),
         style = GlassStyle.Tile,
         contentAlignment = Alignment.Center,
         content = content,

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.home.AppTile
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
@@ -134,7 +135,7 @@ fun AppDrawer(
     ) {
         GlassBox(
             modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+            shape = GlassShape(34.dp, 34.dp, 0.dp, 0.dp),
             style = GlassStyle.Drawer,
         )
         Column(
@@ -228,7 +229,7 @@ private fun SearchField(
 ) {
     GlassBox(
         modifier = modifier,
-        shape = RoundedCornerShape(percent = 50),
+        shape = GlassShape.Pill,
         style = GlassStyle.Pill,
         contentAlignment = Alignment.CenterStart,
     ) {

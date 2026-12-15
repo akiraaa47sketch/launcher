@@ -26,6 +26,27 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         setContent { LauncherRoot(vm) }
+        preferHighRefreshRate(true)
+    }
+
+    /**
+     * Asks for the fastest refresh rate of the screen (120 Hz and so on) while the
+     * home screen is shown; many phones keep other apps' windows at 60 Hz otherwise.
+     */
+    fun preferHighRefreshRate(enabled: Boolean) {
+        @Suppress("DEPRECATION")
+        val display = (if (Build.VERSION.SDK_INT >= 30) runCatching { display }.getOrNull() else null)
+            ?: windowManager.defaultDisplay ?: return
+        val current = display.mode
+        val best = display.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        val params = window.attributes
+        val id = if (enabled) best.modeId else 0
+        if (params.preferredDisplayModeId != id) {
+            params.preferredDisplayModeId = id
+            window.attributes = params
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

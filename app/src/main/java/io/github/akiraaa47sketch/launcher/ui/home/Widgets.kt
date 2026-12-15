@@ -51,6 +51,7 @@ import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.data.Weather
 import io.github.akiraaa47sketch.launcher.data.WeatherKind
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.arrowDown
@@ -168,7 +169,7 @@ fun ClockWidget(
     val texts = remember(now / 60_000L, is24h) { clockTexts(now, is24h) }
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClock),
-        shape = RoundedCornerShape(m.s(28f)),
+        shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
         TextAt(texts.weekday, textStyle(m.s(15.6f).textSize(), Palette.TextSecondary), m.x(29.3f), m.y(46.8f))
@@ -210,7 +211,7 @@ fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = M
     val m = LocalMetrics.current
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
-        shape = RoundedCornerShape(m.s(28f)),
+        shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
         WeatherArt(
@@ -271,7 +272,7 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
     val m = LocalMetrics.current
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.97f, onClick = onClick),
-        shape = RoundedCornerShape(m.s(26f)),
+        shape = GlassShape(m.s(26f)),
         style = GlassStyle.Card,
     ) {
         val strokeWidth = m.s(6f)
@@ -380,7 +381,7 @@ fun MediaWidget(
     }
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.98f) { if (!media.hasAccess) onGrantAccess() else onOpen() },
-        shape = RoundedCornerShape(m.s(26f)),
+        shape = GlassShape(m.s(26f)),
         style = GlassStyle.Card,
     ) {
         // album art
@@ -500,7 +501,7 @@ fun SearchBar(
     val m = LocalMetrics.current
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.98f, onClick = onSearch),
-        shape = RoundedCornerShape(percent = 50),
+        shape = GlassShape.Pill,
         style = GlassStyle.Pill,
         contentAlignment = Alignment.CenterStart,
     ) {
