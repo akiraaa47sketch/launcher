@@ -1,0 +1,275 @@
+package io.github.akiraaa47sketch.launcher.ui.home
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.akiraaa47sketch.launcher.data.AgendaEvent
+import io.github.akiraaa47sketch.launcher.data.Weather
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.calendar
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pencil
+import io.github.akiraaa47sketch.launcher.ui.icons.WeatherArt
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
+import io.github.akiraaa47sketch.launcher.ui.theme.textSize
+import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.floor
+import kotlin.math.min
+
+private val PtBr: Locale = Locale.forLanguageTag("pt-BR")
+
+// ----------------------------------------------------------- analog clock
+
+@Composable
+fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    val cal = remember(now / 60_000L) { Calendar.getInstance().apply { timeInMillis = now } }
+    val date = remember(now / 60_000L) {
+        SimpleDateFormat("EEE d", PtBr).format(Date(now)).replace(".", "").replaceFirstChar { it.titlecase(PtBr) }
+    }
+    GlassBox(
+        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        shape = GlassShape(m.s(28f)),
+        style = GlassStyle.Card,
+        contentAlignment = Alignment.Center,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val dial = min(maxWidth.value, maxHeight.value).dp - m.s(26f)
+            Canvas(Modifier.size(dial)) {
+                val r = size.minDimension / 2f
+                val c = center
+                for (i in 0 until 60) {
+                    val major = i % 5 == 0
+                    if (!major && r < 60.dp.toPx()) continue
+                    rotate(i * 6f, c) {
+                        val len = if (major) r * 0.13f else r * 0.05f
+                        drawLine(
+                            (if (major) theme.textPrimary else theme.textMuted).copy(alpha = if (major) 0.9f else 0.45f),
+                            Offset(c.x, c.y - r + r * 0.04f), Offset(c.x, c.y - r + r * 0.04f + len),
+                            strokeWidth = if (major) r * 0.035f else r * 0.018f, cap = StrokeCap.Round,
+                        )
+                    }
+                }
+                val minutes = cal.get(Calendar.MINUTE)
+                val hours = cal.get(Calendar.HOUR) + minutes / 60f
+                rotate(hours * 30f, c) {
+                    drawLine(
+                        theme.textPrimary, c, Offset(c.x, c.y - r * 0.5f),
+                        strokeWidth = r * 0.075f, cap = StrokeCap.Round,
+                    )
+                }
+                rotate(minutes * 6f, c) {
+                    drawLine(
+                        theme.lavender, Offset(c.x, c.y + r * 0.1f), Offset(c.x, c.y - r * 0.76f),
+                        strokeWidth = r * 0.045f, cap = StrokeCap.Round,
+                    )
+                }
+                drawCircle(theme.violetLight, r * 0.07f, c)
+                drawCircle(theme.playIcon, r * 0.03f, c)
+            }
+            BasicText(
+                date,
+                style = textStyle(m.s(11.5f).textSize(), theme.textSecondary, FontWeight.Medium),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = dial * 0.42f),
+            )
+        }
+    }
+}
+
+// ----------------------------------------------------------------- agenda
+
+private fun dayLabel(event: AgendaEvent, now: Long): String {
+    val zone = if (event.allDay) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
+    val day = Calendar.getInstance(zone).apply { timeInMillis = event.begin }
+    val today = Calendar.getInstance().apply { timeInMillis = now }
+    fun dayNumber(c: Calendar) = c.get(Calendar.YEAR) * 400 + c.get(Calendar.DAY_OF_YEAR)
+    val diff = dayNumber(day) - dayNumber(today)
+    val name = when {
+        diff <= 0 -> "Hoje"
+        diff == 1 -> "Amanhã"
+        else -> SimpleDateFormat("EEE d", PtBr).apply { timeZone = zone }.format(Date(event.begin))
+            .replace(".", "").replaceFirstChar { it.titlecase(PtBr) }
+    }
+    if (event.allDay) return name
+    val time = SimpleDateFormat("HH:mm", PtBr).format(Date(event.begin))
+    return "$name $time"
+}
+
+@Composable
+fun AgendaWidget(
+    events: List<AgendaEvent>?,
+    hasPermission: Boolean,
+    now: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    GlassBox(
+        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        shape = GlassShape(m.s(28f)),
+        style = GlassStyle.Card,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = m.s(20f), vertical = m.s(16f))) {
+            val lineHeight = m.s(22f)
+            val header = m.s(30f)
+            val lines = floor(((maxHeight - header) / lineHeight)).toInt().coerceAtLeast(0)
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().height(header), verticalAlignment = Alignment.Top) {
+                    Glyph(Modifier.size(m.s(18f))) { calendar(theme.icon) }
+                    Spacer(Modifier.width(m.s(8f)))
+                    BasicText("Agenda", style = textStyle(m.s(14f).textSize(), theme.textPrimary, FontWeight.Medium))
+                    Spacer(Modifier.weight(1f))
+                    BasicText(
+                        SimpleDateFormat("d 'de' MMM", PtBr).format(Date(now)).replace(".", ""),
+                        style = textStyle(m.s(12f).textSize(), theme.textMuted),
+                    )
+                }
+                val message = when {
+                    !hasPermission -> "Toque para mostrar os eventos do calendário"
+                    events == null -> "Carregando…"
+                    events.isEmpty() -> "Nenhum evento nos próximos 7 dias"
+                    else -> null
+                }
+                if (message != null) {
+                    BasicText(message, style = textStyle(m.s(12.5f).textSize(), theme.textSecondary))
+                } else {
+                    events.orEmpty().take(lines).forEach { event ->
+                        Row(Modifier.fillMaxWidth().height(lineHeight), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(m.s(6f))
+                                    .padding(0.dp),
+                            ) {
+                                Canvas(Modifier.fillMaxSize()) { drawCircle(theme.violetLight) }
+                            }
+                            Spacer(Modifier.width(m.s(9f)))
+                            BasicText(
+                                dayLabel(event, now),
+                                style = textStyle(m.s(12f).textSize(), theme.textSecondary),
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.width(m.s(10f)))
+                            BasicText(
+                                event.title,
+                                style = textStyle(m.s(12.5f).textSize(), theme.textPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --------------------------------------------------------------- forecast
+
+@Composable
+fun ForecastWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    GlassBox(
+        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        shape = GlassShape(m.s(28f)),
+        style = GlassStyle.Card,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = m.s(10f), vertical = m.s(12f))) {
+            val days = weather?.days.orEmpty()
+            if (days.isEmpty()) {
+                BasicText(
+                    if (weather == null) "Atualizando…" else "Previsão indisponível",
+                    style = textStyle(m.s(12.5f).textSize(), theme.textSecondary),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                return@BoxWithConstraints
+            }
+            val count = (maxWidth / m.s(62f)).toInt().coerceIn(1, days.size)
+            val art = min(m.s(46f).value, (maxHeight - m.s(56f)).value.coerceAtLeast(m.s(20f).value)).dp
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                days.take(count).forEachIndexed { i, day ->
+                    Column(
+                        Modifier.fillMaxHeight().weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        val name = if (i == 0) "Hoje" else runCatching {
+                            val d = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(day.date)!!
+                            SimpleDateFormat("EEE", PtBr).format(d).replace(".", "").replaceFirstChar { it.titlecase(PtBr) }
+                        }.getOrDefault(day.date)
+                        BasicText(
+                            name,
+                            style = textStyle(m.s(12f).textSize(), if (i == 0) theme.textPrimary else theme.textSecondary, FontWeight.Medium),
+                        )
+                        WeatherArt(kind = day.kind, isDay = true, modifier = Modifier.size(art, art * 0.77f))
+                        BasicText(
+                            "${day.max}° ${day.min}°",
+                            style = textStyle(m.s(12f).textSize(), theme.textPrimary).copy(textAlign = TextAlign.Center),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- note
+
+@Composable
+fun NoteWidget(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    GlassBox(
+        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        shape = GlassShape(m.s(26f)),
+        style = GlassStyle.Card,
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = m.s(18f), vertical = m.s(16f))) {
+            Glyph(Modifier.size(m.s(18f))) { pencil(theme.icon) }
+            Spacer(Modifier.height(m.s(8f)))
+            BasicText(
+                text.ifBlank { "Toque para escrever uma nota" },
+                style = textStyle(
+                    m.s(13.5f).textSize(),
+                    if (text.isBlank()) theme.textMuted else theme.textPrimary,
+                ),
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

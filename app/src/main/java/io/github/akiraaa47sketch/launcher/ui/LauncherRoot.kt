@@ -1,0 +1,969 @@
+package io.github.akiraaa47sketch.launcher.ui
+
+import android.Manifest
+import android.app.Activity
+import android.app.ActivityOptions
+import android.content.pm.PackageManager
+import android.os.Build
+import android.text.format.DateFormat
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import io.github.akiraaa47sketch.launcher.data.BlockDrop
+import io.github.akiraaa47sketch.launcher.data.HomeLayout
+import io.github.akiraaa47sketch.launcher.data.WidgetRow
+import io.github.akiraaa47sketch.launcher.ui.drag.AppDragSource
+import io.github.akiraaa47sketch.launcher.ui.drag.DragController
+import io.github.akiraaa47sketch.launcher.ui.drag.DragGhost
+import io.github.akiraaa47sketch.launcher.ui.drag.DragPayload
+import io.github.akiraaa47sketch.launcher.ui.drag.DragTarget
+import io.github.akiraaa47sketch.launcher.ui.drag.DropZone
+import io.github.akiraaa47sketch.launcher.ui.drag.DropZones
+import io.github.akiraaa47sketch.launcher.ui.drag.dragHost
+import io.github.akiraaa47sketch.launcher.ui.drawer.drawerTileSize
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassPositions
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.akiraaa47sketch.launcher.LauncherViewModel
+import io.github.akiraaa47sketch.launcher.data.AppInfo
+import io.github.akiraaa47sketch.launcher.data.GlassHostView
+import io.github.akiraaa47sketch.launcher.data.LocalIconSource
+import io.github.akiraaa47sketch.launcher.data.Slot
+import io.github.akiraaa47sketch.launcher.data.WidgetItem
+import io.github.akiraaa47sketch.launcher.data.WidgetProvider
+import io.github.akiraaa47sketch.launcher.ui.drawer.AppDrawer
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
+import io.github.akiraaa47sketch.launcher.ui.glass.WallpaperBackdrop
+import io.github.akiraaa47sketch.launcher.ui.home.EditActions
+import io.github.akiraaa47sketch.launcher.ui.home.EditState
+import io.github.akiraaa47sketch.launcher.ui.home.HomeActions
+import io.github.akiraaa47sketch.launcher.ui.home.HomeScreen
+import io.github.akiraaa47sketch.launcher.ui.home.HostedContent
+import io.github.akiraaa47sketch.launcher.ui.home.LocalIconVersion
+import io.github.akiraaa47sketch.launcher.ui.home.WidgetData
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.close
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home as homeGlyph
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pencil
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.swap
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.trash
+import io.github.akiraaa47sketch.launcher.ui.sheets.AppSheetHeader
+import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSheet
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetRow
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetTextField
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetTitle
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
+import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
+import io.github.akiraaa47sketch.launcher.ui.theme.textSize
+import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
+import io.github.akiraaa47sketch.launcher.util.SystemActions
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import android.graphics.Rect as AndroidRect
+
+private data class AppMenu(val app: AppInfo?, val slot: Slot)
+
+/** The drawer opening and closing: quick, with a hint of bounce. */
+private val DrawerSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.0005f)
+
+/** Where a new widget goes: below [after] on [page], or where there is room. */
+private data class PickTarget(val page: Int, val after: Long?)
+
+@Composable
+fun LauncherRoot(vm: LauncherViewModel) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+
+    val home by vm.home.collectAsStateWithLifecycle()
+    val allApps by vm.apps.apps.collectAsStateWithLifecycle()
+    val weather by vm.weather.weather.collectAsStateWithLifecycle()
+    val media by vm.media.state.collectAsStateWithLifecycle()
+    val calendar by vm.calendar.collectAsStateWithLifecycle()
+    val agenda by vm.agenda.collectAsStateWithLifecycle()
+    val wallpaper by vm.wallpapers.wallpaper.collectAsStateWithLifecycle()
+    val systemProblem by vm.wallpapers.systemProblem.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val iconVersion by vm.apps.iconVersion.collectAsStateWithLifecycle()
+    val battery by rememberBatteryInfo()
+    val now by rememberNow()
+    val is24h = remember(now) { DateFormat.is24HourFormat(context) }
+    val hasCalendar = remember(calendar, agenda) { vm.hasCalendarPermission() }
+
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    // 0 closed .. 1 open: the drawer follows it (and the finger); it is made the first time it is needed
+    val drawerProgress = remember { Animatable(if (drawerOpen) 1f else 0f) }
+    var drawerComposed by remember { mutableStateOf(drawerOpen) }
+    val drawerGrid = rememberLazyGridState()
+    val drawerVelocity = remember { floatArrayOf(0f) }
+    var rootHeight by remember { mutableFloatStateOf(1f) }
+    val homeZoom = remember { Animatable(1f) }
+    val drag = remember { DragController(scope) }
+    drag.graphics = LocalGraphicsContext.current
+    var pickFor by remember { mutableStateOf<Slot?>(null) }
+    var menu by remember { mutableStateOf<AppMenu?>(null) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    var edit by remember { mutableStateOf<EditState?>(null) }
+    var noteFor by remember { mutableStateOf<Long?>(null) }
+    var pickTarget by remember { mutableStateOf(PickTarget(0, null)) }
+    var providers by remember { mutableStateOf<List<WidgetProvider>?>(null) }
+    var useLocation by remember { mutableStateOf(vm.weather.useLocation) }
+    var wantSystemWallpaper by remember { mutableStateOf(false) }
+
+    // while something is carried the home screen shows where it would go
+    val session = drag.session
+    val shownLayout = session?.preview ?: home.layout
+    val shownHome = if (shownLayout === home.layout) home else home.copy(layout = shownLayout)
+    val pageCount by rememberUpdatedState(shownLayout.pages.size.coerceAtLeast(1))
+    val pagerState = rememberPagerState { pageCount }
+
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    val theme = remember(settings.colorMode, wallpaper?.tone) {
+        ThemeColors(settings.colorMode.shift(wallpaper?.tone))
+    }
+
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    fun hasLocationPermission() =
+        context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    // ----------------------------------------------------------- permissions
+
+    val firstRunPermissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        vm.refreshWeather()
+        vm.refreshCalendar()
+    }
+    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        vm.refreshCalendar()
+    }
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            useLocation = true
+            vm.setUseLocation(true)
+        } else {
+            toast("Sem localização: o clima usa a cidade escolhida")
+        }
+    }
+    val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.setGalleryWallpaper(uri) { ok -> if (!ok) toast("Não foi possível usar essa imagem") }
+    }
+
+    fun useSystemWallpaper() = vm.useSystemWallpaper { ok ->
+        if (!ok) toast(vm.wallpapers.systemProblem.value?.message ?: "Não foi possível ler o papel de parede do celular")
+    }
+
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) useSystemWallpaper() else toast("Sem a permissão o papel de parede do celular não pode ser lido")
+    }
+
+    /** The phone's wallpaper can only be read with a permission (all files access on Android 13+). */
+    fun chooseSystemWallpaper() {
+        when {
+            Build.VERSION.SDK_INT < 27 || vm.wallpapers.canReadSystem() -> useSystemWallpaper()
+            Build.VERSION.SDK_INT < 33 -> storagePermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            else -> {
+                wantSystemWallpaper = true
+                toast("Ative a permissão para o Glass Launcher e volte")
+                SystemActions.openAllFilesAccess(context)
+            }
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        if (wantSystemWallpaper) {
+            wantSystemWallpaper = false
+            if (vm.wallpapers.canReadSystem()) useSystemWallpaper()
+            else toast("Sem a permissão o papel de parede do celular não pode ser lido")
+        }
+        onPauseOrDispose { }
+    }
+
+    LaunchedEffect(Unit) {
+        if (vm.shouldAskPermissions()) {
+            firstRunPermissions.launch(
+                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.READ_CALENDAR),
+            )
+        }
+    }
+
+    // --------------------------------------------------------------- widgets
+
+    val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && activity != null) vm.continueWidget(activity)
+        else vm.finishWidget(false)
+    }
+
+    fun addProvider(provider: WidgetProvider, target: PickTarget) {
+        val intent = vm.beginWidget(provider, target.page, target.after)
+        when {
+            intent != null -> runCatching { bindWidget.launch(intent) }.onFailure {
+                vm.finishWidget(false)
+                toast("Não foi possível adicionar esse widget")
+            }
+            activity != null -> vm.continueWidget(activity)
+            else -> vm.finishWidget(true)
+        }
+    }
+
+    LaunchedEffect(sheet) {
+        if (sheet == Sheet.Widgets) providers = vm.widgetProviders()
+    }
+
+    suspend fun PagerState.showPage(page: Int) {
+        withTimeoutOrNull(1000) { snapshotFlow { pageCount }.first { it > page } }
+        animateScrollToPage(page.coerceAtMost(pageCount - 1))
+    }
+
+    // what was just added is shown selected, ready to be resized or moved
+    LaunchedEffect(Unit) {
+        vm.added.collect { added ->
+            edit = EditState(added.block, added.item)
+            pagerState.showPage(added.page)
+        }
+    }
+
+    // while editing, the page on screen is the one kept even if it gets empty
+    LaunchedEffect(edit != null) {
+        if (edit != null) snapshotFlow { pagerState.settledPage }.collect { vm.editingPage = it }
+    }
+
+    fun startEditing(block: Long? = null, item: Long? = null) {
+        vm.editingPage = pagerState.currentPage
+        edit = EditState(block, item)
+    }
+
+    fun finishEditing() {
+        edit = null
+        vm.finishEditing()
+    }
+
+    // ------------------------------------------------------------- overlays
+
+    /** Closes the top-most overlay; false if there was none. */
+    fun closeOverlay(): Boolean {
+        when {
+            drag.session != null -> drag.cancel()
+            sheet != null -> sheet = null
+            menu != null -> menu = null
+            drawerOpen -> {
+                drawerOpen = false
+                pickFor = null
+            }
+            edit?.block != null -> edit = EditState()
+            edit != null -> finishEditing()
+            else -> return false
+        }
+        focusManager.clearFocus()
+        return true
+    }
+
+    LaunchedEffect(Unit) {
+        vm.homePressed.collect {
+            drag.cancel()
+            val closedSomething = closeOverlay()
+            sheet = null
+            menu = null
+            drawerOpen = false
+            pickFor = null
+            if (edit != null) finishEditing()
+            if (!closedSomething && pagerState.currentPage != 0) pagerState.animateScrollToPage(0)
+        }
+    }
+    BackHandler { closeOverlay() }
+
+    fun launch(app: AppInfo, bounds: AndroidRect?) {
+        val options = bounds?.let {
+            ActivityOptions.makeClipRevealAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
+        }
+        val screenBounds = bounds?.let {
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            AndroidRect(it).apply { offset(location[0], location[1]) }
+        }
+        if (!vm.apps.launch(app, screenBounds, options)) toast("Não foi possível abrir ${app.label}")
+    }
+
+    /** Lets the drawer go: it springs open or closed, keeping the speed of the finger (progress/s). */
+    fun settleDrawer(open: Boolean, velocity: Float) {
+        drawerVelocity[0] = velocity
+        if (open != drawerOpen) {
+            drawerOpen = open
+            if (!open) {
+                pickFor = null
+                focusManager.clearFocus()
+            }
+        } else {
+            scope.launch { drawerProgress.animateTo(if (open) 1f else 0f, DrawerSpring, velocity) }
+        }
+    }
+
+    LaunchedEffect(drawerOpen) {
+        if (drawerOpen) drawerComposed = true
+        val velocity = drawerVelocity[0]
+        drawerVelocity[0] = 0f
+        drawerProgress.animateTo(if (drawerOpen) 1f else 0f, DrawerSpring, velocity)
+    }
+
+    val drawerHidden by remember { derivedStateOf { drawerProgress.value <= 0f } }
+    val homeLayer = remember {
+        Modifier.graphicsLayer {
+            // the home screen moves back while the drawer comes, and isn't drawn under it
+            val p = drawerProgress.value
+            alpha = if (p >= 0.999f) 0f else 1f
+            val scale = (1f - 0.06f * p) * homeZoom.value
+            scaleX = scale
+            scaleY = scale
+        }
+    }
+    val drawerLayer = remember {
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = drawerProgress.value
+                translationY = (1f - p) * size.height
+                alpha = if (p <= 0f) 0f else 1f
+            }
+    }
+
+    // the glass reads where it is while the drawer slides and the home screen moves back
+    LaunchedEffect(Unit) {
+        snapshotFlow { drawerProgress.value + homeZoom.value * 2f }.collect {
+            GlassPositions.refresh()
+            withFrameNanos { }
+            GlassPositions.refresh()
+        }
+    }
+
+    // the drawer is made ahead of time, so that it opens at once
+    LaunchedEffect(Unit) {
+        delay(1500)
+        drawerComposed = true
+    }
+
+    // coming back to the home screen (after an app): it comes forward
+    val resumedOnce = remember { booleanArrayOf(false) }
+    LifecycleResumeEffect(settings.zoomOnReturn) {
+        if (resumedOnce[0] && settings.zoomOnReturn && !drawerOpen) {
+            scope.launch {
+                homeZoom.snapTo(0.92f)
+                homeZoom.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 260f))
+            }
+        }
+        resumedOnce[0] = true
+        onPauseOrDispose { }
+    }
+
+    val actions = remember {
+        object : HomeActions {
+            override fun openApp(app: AppInfo, bounds: AndroidRect?) = launch(app, bounds)
+
+            override fun appMenu(app: AppInfo?, slot: Slot) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                menu = AppMenu(app, slot)
+            }
+
+            override fun emptySlot(slot: Slot) {
+                pickFor = slot
+                drawerOpen = true
+            }
+
+            override fun openDrawer() {
+                pickFor = null
+                drawerOpen = true
+            }
+
+            override fun drawerPull(distance: Float) {
+                if (distance > 0f) drawerComposed = true
+                scope.launch { drawerProgress.snapTo((distance / rootHeight).coerceIn(0f, 1f)) }
+            }
+
+            override fun drawerRelease(distance: Float, velocity: Float) {
+                val fraction = distance / rootHeight
+                val open = velocity < -700f || (velocity < 700f && fraction > 0.3f)
+                settleDrawer(open, -velocity / rootHeight)
+            }
+
+            override fun openSearch() = SystemActions.openSearch(context)
+            override fun openVoice() = SystemActions.openVoiceSearch(context)
+            override fun openLens() = SystemActions.openLens(context)
+            override fun openClock() = SystemActions.openClock(context)
+
+            override fun openCalendar() {
+                if (vm.hasCalendarPermission()) {
+                    SystemActions.openCalendar(context)
+                } else {
+                    calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                }
+            }
+
+            override fun weatherClick() {
+                if (useLocation && !hasLocationPermission()) {
+                    locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                } else {
+                    vm.refreshWeather()
+                    SystemActions.openWeather(context, weather?.city ?: vm.weather.city)
+                }
+            }
+
+            override fun openBattery() = SystemActions.openBattery(context)
+            override fun mediaPlayPause() = vm.media.playPause()
+            override fun mediaNext() = vm.media.next()
+            override fun mediaPrevious() = vm.media.previous()
+            override fun mediaShuffle() = vm.media.toggleShuffle()
+            override fun mediaOutput() = vm.media.openOutputSwitcher()
+
+            override fun mediaOpen() {
+                if (!vm.media.openPlayer()) toast("Abra um app de música para controlar por aqui")
+            }
+
+            override fun mediaGrantAccess() {
+                sheet = Sheet.Music
+            }
+
+            override fun homeMenu() {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                sheet = Sheet.HomeMenu
+            }
+
+            override fun swipeDown() = SystemActions.expandNotifications(context)
+
+            override fun editNote(item: Long) {
+                noteFor = item
+                sheet = Sheet.Note
+            }
+
+            override fun widgetLongPress(block: Long, item: Long?) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                startEditing(block, item)
+            }
+        }
+    }
+
+    val editActions = remember {
+        object : EditActions {
+            override fun select(block: Long?, item: Long?) {
+                edit = EditState(block, item)
+            }
+
+            override fun rowHeight(block: Long, height: Float) = vm.setRowHeight(block, height)
+            override fun split(block: Long, index: Int, fraction: Float) = vm.setSplit(block, index, fraction)
+            override fun moveBlock(block: Long, delta: Int) = vm.moveBlock(block, delta)
+            override fun moveItem(item: Long, delta: Int) = vm.moveItem(item, delta)
+
+            override fun joinUp(item: Long) {
+                vm.joinUp(item)
+                vm.layout?.rowOfItem(item)?.let { edit = EditState(it.id, item) }
+            }
+
+            override fun splitOut(item: Long) {
+                vm.splitOut(item)
+                vm.layout?.rowOfItem(item)?.let { edit = EditState(it.id, item) }
+            }
+
+            override fun toPage(block: Long, page: Int) {
+                vm.moveToPage(block, page)
+                val target = vm.layout?.pageOf(block)?.takeIf { it >= 0 } ?: return
+                vm.editingPage = target
+                scope.launch { pagerState.showPage(target) }
+            }
+
+            override fun remove(block: Long, item: Long?) {
+                vm.remove(block, item)
+                edit = EditState()
+            }
+
+            override fun editNote(item: Long) = actions.editNote(item)
+            override fun toggleGlass(item: Long) = vm.toggleGlass(item)
+
+            override fun addWidget(page: Int, after: Long?) {
+                pickTarget = PickTarget(page, after)
+                sheet = Sheet.Widgets
+            }
+
+            override fun addPage() {
+                val page = vm.addPage()
+                edit = EditState()
+                scope.launch { pagerState.showPage(page) }
+            }
+
+            override fun wallpaper() {
+                sheet = Sheet.Wallpaper
+            }
+
+            override fun done() = finishEditing()
+        }
+    }
+
+    // ------------------------------------------------------------ drag & drop
+
+    drag.layout = { vm.layout ?: HomeLayout() }
+    drag.fits = vm.fits
+    drag.zonesFor = { payload ->
+        when (payload) {
+            is DragPayload.App -> buildList {
+                if (payload.from !is Slot.Drawer) add(DropZone.Remove)
+                if (!vm.apps.isSystemApp(payload.app)) add(DropZone.Uninstall)
+            }
+            else -> listOf(DropZone.Remove)
+        }
+    }
+    drag.onStart = { payload ->
+        menu = null
+        focusManager.clearFocus()
+        when (payload) {
+            is DragPayload.App -> if (payload.from == Slot.Drawer) {
+                pickFor = null
+                drawerOpen = false
+            }
+            is DragPayload.Widget -> edit = EditState(payload.row, payload.item)
+            is DragPayload.Block -> edit = EditState(payload.block)
+        }
+    }
+    drag.onTarget = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    drag.onDrop = { payload, target ->
+        when (payload) {
+            is DragPayload.App -> when (target) {
+                is DragTarget.App -> if (vm.moveApp(payload.app.key, payload.from, target.drop)) vm.layout else null
+                is DragTarget.Zone -> {
+                    if (target.zone == DropZone.Uninstall) SystemActions.uninstall(context, payload.app.packageName)
+                    else vm.place(payload.from, null)
+                    null
+                }
+                is DragTarget.Block -> null
+            }
+            is DragPayload.Widget -> when (target) {
+                is DragTarget.Block -> vm.moveWidget(payload.item, target.drop)?.let { row ->
+                    edit = EditState(row, payload.item)
+                    vm.layout
+                }
+                is DragTarget.Zone -> {
+                    vm.remove(payload.row, payload.item)
+                    edit = EditState()
+                    null
+                }
+                is DragTarget.App -> null
+            }
+            is DragPayload.Block -> when (target) {
+                is DragTarget.Block -> (target.drop as? BlockDrop.Between)?.let { d ->
+                    if (vm.moveBlockTo(payload.block, d.page, d.before)) vm.layout else null
+                }
+                is DragTarget.Zone -> {
+                    vm.remove(payload.block, null)
+                    edit = EditState()
+                    null
+                }
+                is DragTarget.App -> null
+            }
+        }
+    }
+    drag.flipPage = { side ->
+        val page = pagerState.currentPage + side
+        if (page in 0 until pagerState.pageCount) pagerState.animateScrollToPage(page)
+    }
+    drag.showPage = { page, animate ->
+        if (animate) scope.launch { pagerState.animateScrollToPage(page) } else pagerState.requestScrollToPage(page)
+    }
+
+    // the pictures of widgets that are gone are let go
+    LaunchedEffect(home.layout) {
+        drag.keepSnapshots(
+            home.layout.pages.flatMap { page ->
+                page.blocks.flatMap { block -> listOf(block.id) + ((block as? WidgetRow)?.items?.map { it.id } ?: emptyList()) }
+            }.toSet(),
+        )
+    }
+
+    // the icons of the drawer are made before it is opened
+    val density = LocalDensity.current
+    val drawerIconPx = with(density) { (drawerTileSize(settings.columns, settings.iconScale) * 0.8f).roundToPx() }
+    LaunchedEffect(allApps, drawerIconPx) {
+        delay(800)
+        vm.icons.preload(allApps.map { it.key }, drawerIconPx)
+    }
+
+    val hosted: HostedContent = remember {
+        { item, modifier -> HostedWidget(vm, item, modifier) }
+    }
+
+    val mediaSourceLabel = media.packageName?.let { pkg -> allApps.firstOrNull { it.packageName == pkg }?.label }
+    val data = WidgetData(
+        now = now,
+        is24h = is24h,
+        calendar = calendar,
+        agenda = agenda,
+        hasCalendar = hasCalendar,
+        weather = weather,
+        battery = battery,
+        media = media,
+        mediaSourceLabel = mediaSourceLabel,
+    )
+    // the sheet shown last (its look is kept while it slides away)
+    val lastSheet = remember { arrayOfNulls<Sheet>(1) }
+    if (sheet != null) lastSheet[0] = sheet
+
+    CompositionLocalProvider(
+        LocalIconSource provides vm.icons,
+        LocalIconVersion provides iconVersion,
+    ) {
+        WallpaperBackdrop(
+            sharp = wallpaper?.sharp,
+            blurred = wallpaper?.blurred,
+            settings = settings.glass,
+            theme = theme,
+            glassDarkening = wallpaper?.tone?.glassDarkening ?: 0f,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { rootHeight = it.height.toFloat().coerceAtLeast(1f) }
+                    .dragHost(drag),
+            ) {
+                HomeScreen(
+                    modifier = homeLayer,
+                    model = shownHome,
+                    data = data,
+                    settings = settings,
+                    pagerState = pagerState,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
+                    actions = actions,
+                    edit = edit,
+                    editActions = editActions,
+                    hosted = hosted,
+                    onCapacity = { vm.pageCapacity = it },
+                    drag = drag,
+                    pageEffect = settings.pageEffect,
+                )
+
+                if (drawerComposed) {
+                    Box(drawerLayer.then(if (drawerHidden) Modifier.clearAndSetSemantics { } else Modifier)) {
+                        AppDrawer(
+                            apps = allApps,
+                            labels = home.layout.labels,
+                            topInset = topInset,
+                            bottomInset = bottomInset,
+                            pickTitle = if (pickFor != null) "Escolha um app" else null,
+                            onApp = { app, bounds ->
+                                val slot = pickFor
+                                if (slot != null) {
+                                    vm.place(slot, app)
+                                    pickFor = null
+                                } else {
+                                    launch(app, bounds)
+                                }
+                                focusManager.clearFocus()
+                                drawerOpen = false
+                            },
+                            onAppLongPress = { app ->
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menu = AppMenu(app, Slot.Drawer)
+                            },
+                            onClose = {
+                                focusManager.clearFocus()
+                                drawerOpen = false
+                                pickFor = null
+                            },
+                            columns = settings.columns,
+                            iconScale = settings.iconScale,
+                            showLabels = settings.showLabels,
+                            gridState = drawerGrid,
+                            progress = { drawerProgress.value },
+                            onDragBy = { dy ->
+                                scope.launch { drawerProgress.snapTo((drawerProgress.value - dy / rootHeight).coerceIn(0f, 1f)) }
+                            },
+                            onDragEnd = { velocity ->
+                                val close = velocity > 700f || (velocity > -700f && drawerProgress.value < 0.75f)
+                                settleDrawer(!close, -velocity / rootHeight)
+                            },
+                            dragSource = remember(drag) {
+                                AppDragSource { app, start -> drag.start(DragPayload.App(app, Slot.Drawer), start) }
+                            },
+                            visible = !drawerHidden,
+                        )
+                    }
+                }
+
+                if (settings.showFps) {
+                    FpsMeter(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = topInset + 2.dp, end = 10.dp),
+                    )
+                }
+
+                DropZones(drag, topInset)
+                DragGhost(drag)
+
+                GlassSheet(value = menu, onDismiss = { menu = null }, bottomInset = bottomInset) { current ->
+                    val app = current.app
+                    if (app != null) AppSheetHeader(app, home.label(app)) else SheetTitle("Espaço livre")
+                    when (val slot = current.slot) {
+                        is Slot.Grid, is Slot.Dock -> {
+                            SheetRow(if (app != null) "Trocar app" else "Escolher app", { swap(it) }) {
+                                menu = null
+                                pickFor = slot
+                                drawerOpen = true
+                            }
+                            if (app != null || (slot is Slot.Grid && slot.fixed)) {
+                                SheetRow(if (app != null) "Remover daqui" else "Tirar este espaço", { close(it) }) {
+                                    menu = null
+                                    if (app == null && slot is Slot.Grid) vm.removeGridSlot(slot) else vm.place(slot, null)
+                                }
+                            }
+                            if (slot is Slot.Grid) {
+                                SheetRow("Editar tela inicial", { pencil(it) }) {
+                                    menu = null
+                                    startEditing(slot.block)
+                                }
+                            }
+                        }
+                        Slot.Drawer -> if (app != null) {
+                            SheetRow("Adicionar à tela inicial", { homeGlyph(it) }) {
+                                menu = null
+                                toast(if (vm.addToHome(app)) "Adicionado à tela inicial" else "Já está na tela inicial")
+                            }
+                        }
+                    }
+                    if (app != null) {
+                        SheetRow("Informações do app", { info(it) }) {
+                            menu = null
+                            vm.apps.openDetails(app)
+                        }
+                        if (!vm.apps.isSystemApp(app)) {
+                            SheetRow("Desinstalar", { trash(it) }, destructive = true) {
+                                menu = null
+                                SystemActions.uninstall(context, app.packageName)
+                            }
+                        }
+                    }
+                }
+
+                val appearance = lastSheet[0] == Sheet.Appearance
+                GlassSheet(
+                    value = sheet,
+                    onDismiss = { sheet = null },
+                    bottomInset = bottomInset,
+                    // the home screen stays visible behind the appearance sliders
+                    scrim = if (appearance) 0.15f else 1f,
+                    maxHeight = if (appearance) 0.56f else 0.88f,
+                ) { current ->
+                    when (current) {
+                        Sheet.HomeMenu -> HomeMenuContent(
+                            onEdit = {
+                                sheet = null
+                                startEditing()
+                            },
+                            onWidgets = {
+                                pickTarget = PickTarget(pagerState.currentPage, null)
+                                sheet = Sheet.Widgets
+                            },
+                            onWallpaper = { sheet = Sheet.Wallpaper },
+                            onAppearance = { sheet = Sheet.Appearance },
+                            onSettings = { sheet = Sheet.Settings },
+                        )
+
+                        Sheet.Appearance -> AppearanceContent(settings, vm::updateSettings)
+
+                        Sheet.Wallpaper -> WallpaperContent(
+                            source = remember(wallpaper, systemProblem) { vm.wallpapers.source },
+                            problem = systemProblem,
+                            onSystem = {
+                                sheet = null
+                                chooseSystemWallpaper()
+                            },
+                            onGallery = {
+                                sheet = null
+                                wallpaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            onOriginal = {
+                                sheet = null
+                                vm.useOriginalWallpaper()
+                            },
+                            onApply = {
+                                sheet = null
+                                vm.applyWallpaperToSystem { ok ->
+                                    toast(if (ok) "Papel de parede aplicado no celular" else "Não foi possível aplicar")
+                                }
+                            },
+                        )
+
+                        Sheet.Settings -> SettingsContent(
+                            settings = settings,
+                            update = vm::updateSettings,
+                            useLocation = useLocation,
+                            city = vm.weather.city,
+                            musicAccess = media.hasAccess,
+                            hasCalendar = hasCalendar,
+                            onLocation = {
+                                if (!useLocation && !hasLocationPermission()) {
+                                    locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                } else {
+                                    useLocation = !useLocation
+                                    vm.setUseLocation(useLocation)
+                                }
+                            },
+                            onCity = { sheet = Sheet.City },
+                            onMusic = { sheet = Sheet.Music },
+                            onCalendar = {
+                                if (hasCalendar) SystemActions.openCalendar(context)
+                                else calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                            },
+                            onDefaultHome = {
+                                sheet = null
+                                SystemActions.openHomeSettings(context)
+                            },
+                            onUpdate = {
+                                sheet = null
+                                SystemActions.openUrl(context, SystemActions.RELEASES_URL)
+                            },
+                        )
+
+                        Sheet.Music -> MusicContent(
+                            hasAccess = media.hasAccess,
+                            onAppInfo = { SystemActions.openAppSettings(context) },
+                            onAccess = { SystemActions.openNotificationAccess(context) },
+                        )
+
+                        Sheet.City -> {
+                            SheetTitle("Cidade do clima", "Usada quando o clima não segue a localização")
+                            SheetTextField(
+                                initial = vm.weather.city,
+                                placeholder = "Ex.: Itapetininga",
+                                buttonText = "Salvar",
+                            ) { text ->
+                                vm.setWeatherCity(text)
+                                useLocation = false
+                                sheet = null
+                                focusManager.clearFocus()
+                            }
+                        }
+
+                        Sheet.Widgets -> WidgetPickerContent(
+                            providers = providers,
+                            onBuiltIn = { kind ->
+                                sheet = null
+                                vm.addBuiltIn(kind, pickTarget.page, pickTarget.after)
+                            },
+                            onApps = {
+                                sheet = null
+                                vm.addAppGrid(pickTarget.page, pickTarget.after)
+                            },
+                            onProvider = { provider ->
+                                sheet = null
+                                addProvider(provider, pickTarget)
+                            },
+                        )
+
+                        Sheet.Note -> {
+                            val id = noteFor
+                            val text = (id?.let(home.layout::item) as? WidgetItem.BuiltIn)?.text.orEmpty()
+                            SheetTitle("Nota")
+                            key(id) {
+                                SheetTextField(
+                                    initial = text,
+                                    placeholder = "Escreva aqui…",
+                                    buttonText = "Salvar",
+                                    singleLine = false,
+                                ) { value ->
+                                    if (id != null) vm.setNote(id, value.trim())
+                                    sheet = null
+                                    focusManager.clearFocus()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Another app's widget, on glass (or as it is). */
+@Composable
+private fun HostedWidget(vm: LauncherViewModel, item: WidgetItem.Hosted, modifier: Modifier) {
+    val available = remember(item.appWidgetId) { vm.widgets.info(item.appWidgetId) != null }
+    val density = LocalDensity.current
+    val content: @Composable () -> Unit = {
+        if (!available) {
+            val theme = LocalTheme.current
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                BasicText("Widget indisponível", style = textStyle(13.dp.textSize(), theme.textMuted))
+            }
+        } else {
+            val holder = remember { arrayOfNulls<GlassHostView>(1) }
+            key(item.appWidgetId) {
+                AndroidView(
+                    factory = { ctx ->
+                        vm.widgets.createView(ctx, item.appWidgetId)?.also { holder[0] = it } ?: FrameLayout(ctx)
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { size ->
+                            with(density) { holder[0]?.setSizeDp(size.width.toDp().value, size.height.toDp().value) }
+                        },
+                )
+            }
+        }
+    }
+    if (item.glass) {
+        GlassBox(modifier, shape = GlassShape(24.dp), style = GlassStyle.Card, bloom = false) { content() }
+    } else {
+        Box(modifier) { content() }
+    }
+}
