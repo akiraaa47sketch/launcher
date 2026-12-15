@@ -1,0 +1,57 @@
+name: Build APK
+
+# Every push builds a signed APK and publishes it as a GitHub Release, so the
+# newest version can be downloaded on the phone from the "Releases" page.
+on:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build signed APK
+        run: ./gradlew assembleRelease -PversionCode=${{ github.run_number }} --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/release/app-release.apk GlassLauncher.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassLauncher-1.0.${{ github.run_number }}
+          path: GlassLauncher.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Glass Launcher 1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: GlassLauncher.apk
+          body: |
+            Baixe **GlassLauncher.apk** abaixo e abra no celular para instalar
+            (instala por cima da versão anterior, sem perder nada).
+
+            Commit: ${{ github.sha }} (`${{ github.ref_name }}`)
