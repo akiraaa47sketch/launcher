@@ -12,6 +12,20 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import io.github.akiraaa47sketch.launcher.data.VolumeEvent
+import io.github.akiraaa47sketch.launcher.ui.SettingsContent
+import io.github.akiraaa47sketch.launcher.ui.VolumeContent
+import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBar
+import io.github.akiraaa47sketch.launcher.ui.volume.VolumeHud
+import kotlinx.coroutines.flow.MutableSharedFlow
 import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.Slot
@@ -30,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +65,12 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
+import io.github.akiraaa47sketch.launcher.data.AppCategories
 import io.github.akiraaa47sketch.launcher.data.AppInfo
+import io.github.akiraaa47sketch.launcher.data.AppLibrary
+import io.github.akiraaa47sketch.launcher.data.DrawerStyle
+import io.github.akiraaa47sketch.launcher.data.LibraryFolder
+import io.github.akiraaa47sketch.launcher.data.Usage
 import io.github.akiraaa47sketch.launcher.data.CalendarState
 import io.github.akiraaa47sketch.launcher.data.ColorMode
 import io.github.akiraaa47sketch.launcher.data.DayForecast
@@ -68,6 +88,7 @@ import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import io.github.akiraaa47sketch.launcher.ui.AppearanceContent
 import io.github.akiraaa47sketch.launcher.ui.drawer.AppDrawer
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassMasks
 import io.github.akiraaa47sketch.launcher.ui.glass.WallpaperBackdrop
 import io.github.akiraaa47sketch.launcher.ui.home.BatteryInfo
 import io.github.akiraaa47sketch.launcher.ui.home.EditActions
@@ -104,6 +125,11 @@ import java.util.Calendar
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-420dpi")
 class HomeScreenshotTest {
+
+    init {
+        // every piece of glass drawn at once, not on its own thread
+        GlassMasks.synchronous = true
+    }
 
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -344,17 +370,119 @@ class HomeScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/home_page2.png")
     }
 
+    /** Apps of every kind, with their folders worked out as on a phone. */
+    private val libraryApps: List<AppInfo> by lazy {
+        val more = listOf(
+            "com.instagram.android" to "Instagram", "com.netflix.mediaclient" to "Netflix",
+            "com.google.android.apps.maps" to "Maps", "com.ubercab" to "Uber", "org.telegram.messenger" to "Telegram",
+            "com.zhiliaoapp.musically" to "TikTok", "com.google.android.gm" to "Gmail", "com.nu.production" to "Nubank",
+            "com.picpay" to "PicPay", "br.com.brainweb.ifood" to "iFood", "com.mercadolibre" to "Mercado Livre",
+            "com.duolingo" to "Duolingo", "com.strava" to "Strava", "com.amazon.kindle" to "Kindle",
+            "com.dts.freefireth" to "Free Fire", "com.roblox.client" to "Roblox", "com.canva.editor" to "Canva",
+            "com.google.android.apps.photos" to "Fotos", "com.google.android.calculator" to "Calculadora",
+            "com.google.android.deskclock" to "Relógio", "com.google.android.apps.docs" to "Drive",
+            "com.waze" to "Waze", "com.airbnb.android" to "Airbnb", "com.shopee.br" to "Shopee",
+            "com.google.android.apps.youtube.music" to "YT Music", "com.calm.android" to "Calm",
+            "com.google.android.apps.classroom" to "Classroom", "org.wikipedia" to "Wikipédia",
+            "com.lemon.lvoverseas" to "CapCut", "com.supercell.clashroyale" to "Clash Royale",
+            "com.example.notas" to "Notas", "com.example.lanterna" to "Lanterna", "com.example.bussola" to "Bússola",
+            "com.example.radio" to "Rádio FM", "com.example.receitas" to "Receitas",
+        ).map { (pkg, label) -> app(pkg, label) }
+        (favorites + dock + more).mapIndexed { i, app ->
+            app.copy(
+                category = AppCategories.of(app.packageName, app.label),
+                // the last ones were installed lately
+                installedAt = now - (60 - i) * 24 * 3600 * 1000L,
+            )
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    private fun libraryFolders(): List<LibraryFolder> {
+        val used = listOf("WhatsApp", "Instagram", "Spotify", "YouTube", "Chrome", "iFood", "Nubank", "Maps")
+        var usage = emptyMap<String, Usage>()
+        used.forEachIndexed { i, label ->
+            val key = libraryApps.first { it.label == label }.key
+            repeat(8 - i) { usage = usage + (key to (usage[key] ?: Usage.None).opened(now - 3600_000L)) }
+        }
+        return AppLibrary.build(libraryApps, usage, layout.appKeys, now)
+    }
+
+    @Composable
+    private fun Library(settings: LauncherSettings, pickTitle: String? = null) {
+        AppDrawer(
+            apps = libraryApps, labels = emptyMap(),
+            topInset = 46.dp, bottomInset = 24.dp, pickTitle = pickTitle,
+            onApp = { _, _ -> }, onAppLongPress = {}, onClose = {},
+            columns = settings.columns, iconScale = settings.iconScale,
+            library = remember { libraryFolders() },
+        )
+    }
+
     @Test
     fun drawer() {
+        render {
+            Home(it)
+            Library(it)
+        }
+        compose.onRoot().captureRoboImage("screenshots/drawer.png")
+    }
+
+    @Test
+    fun drawerGrid() {
         render {
             Home(it)
             AppDrawer(
                 apps = allApps.sortedBy { app -> app.label.lowercase() }, labels = emptyMap(),
                 topInset = 46.dp, bottomInset = 24.dp, pickTitle = null,
                 onApp = { _, _ -> }, onAppLongPress = {}, onClose = {},
+                style = DrawerStyle.Grid,
             )
         }
-        compose.onRoot().captureRoboImage("screenshots/drawer.png")
+        compose.onRoot().captureRoboImage("screenshots/drawer_grid.png")
+    }
+
+    /** How many times a text is on the screen (the next page of the home screen waits beside it). */
+    private fun shown(text: String): Int {
+        val width = compose.onRoot().fetchSemanticsNode().size.width
+        return compose.onAllNodesWithText(text).fetchSemanticsNodes().count {
+            val r = it.boundsInRoot
+            r.width > 0f && r.height > 0f && r.center.x in 0f..width.toFloat()
+        }
+    }
+
+    /** A tap on the small apps of a folder opens it, grown out of its card. */
+    @Test
+    fun drawerFolder() {
+        render {
+            Home(it)
+            Library(it)
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Abrir Social").performClick()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().captureRoboImage("screenshots/drawer_folder_opening.png")
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onRoot().captureRoboImage("screenshots/drawer_folder.png")
+        assertEquals(1, shown("Telegram"))
+    }
+
+    /** Touching the search shows every app by name, with the letters on the side; typing narrows it. */
+    @Test
+    fun drawerSearch() {
+        render {
+            Home(it)
+            Library(it)
+        }
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onRoot().captureRoboImage("screenshots/drawer_list.png")
+        compose.onNodeWithText("Cancelar").assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("ma")
+        compose.mainClock.advanceTimeBy(500)
+        compose.onRoot().captureRoboImage("screenshots/drawer_search.png")
+        assertEquals(1, shown("Maps"))
+        assertEquals(1, shown("Gmail"))
+        assertEquals(0, shown("Netflix"))
     }
 
     @Test
@@ -525,5 +653,128 @@ class HomeScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/dragging.png")
         val shown = controller.session!!.preview!!.pages[0].blocks.last() as AppGrid
         assertEquals(listOf(0, 1, 3, 4, 5, 2, 6, 7).map { favorites[it].key }, shown.apps)
+    }
+
+    /** The volume keys: the glass bar comes out of the left side, filled as loud as the sound is. */
+    @Test
+    fun volumeBar() {
+        val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)
+        var set = -1f
+        render {
+            Home(it)
+            VolumeHud(
+                events = events,
+                initialLevel = { 0.5f },
+                onSet = { v -> set = v; v },
+                left = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        compose.onNodeWithContentDescription("Volume").assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        events.tryEmit(VolumeEvent(0.62f))
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().captureRoboImage("screenshots/volume_coming.png")
+        compose.mainClock.advanceTimeBy(700)
+        compose.onRoot().captureRoboImage("screenshots/volume.png")
+        val bar = compose.onNodeWithContentDescription("Volume")
+        bar.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0.62f, 0f..1f)))
+        val bounds = bar.fetchSemanticsNode().boundsInRoot
+        val density = compose.density.density
+        // where the iPhone shows it: by the side buttons, a little above the middle
+        assertEquals(11f, bounds.left / density, 1.5f)
+        assertEquals(46f, bounds.width / density, 1.5f)
+        assertEquals(150f, bounds.height / density, 1.5f)
+        assertEquals(0.27f, bounds.top / compose.onRoot().fetchSemanticsNode().size.height, 0.01f)
+
+        // up again at the top: the bar stretches up and comes back
+        events.tryEmit(VolumeEvent(1f, pastEnd = 1))
+        compose.mainClock.advanceTimeBy(110)
+        compose.onRoot().captureRoboImage("screenshots/volume_stretch.png")
+        compose.mainClock.advanceTimeBy(900)
+
+        // the finger moves it down
+        compose.mainClock.autoAdvance = true
+        bar.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, height * 0.1f))
+            moveBy(Offset(0f, height * 0.2f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0.7f, set, 0.03f)
+
+        // and a moment after, it goes away
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(2500)
+        compose.onNodeWithContentDescription("Volume").assertDoesNotExist()
+    }
+
+    /** Over another app (no wallpaper behind): the dark bar, on the right side, almost silent. */
+    @Test
+    fun volumeBarOverApps() {
+        val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)
+        compose.setContent {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFF2F2F5)),
+            ) {
+                BasicText(
+                    "Um app qualquer",
+                    Modifier.align(Alignment.Center),
+                    style = TextStyle(color = Color(0xFF222222), fontSize = 22.sp),
+                )
+                VolumeBar(
+                    events = events,
+                    initialLevel = { 0.2f },
+                    onSet = { it },
+                    left = false,
+                    glass = false,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 240.dp, end = 11.dp),
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        events.tryEmit(VolumeEvent(0.13f))
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/volume_apps.png")
+        events.tryEmit(VolumeEvent(0f))
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/volume_muted.png")
+        compose.onNodeWithContentDescription("Volume")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0f, 0f..1f)))
+    }
+
+    /** The volume part of the settings, and how to turn it on over the other apps. */
+    @Test
+    fun volumeSettings() {
+        val settings = LauncherSettings()
+        var guide by mutableStateOf(false)
+        render(settings) {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                if (guide) {
+                    VolumeContent(isOn = false, onAccessibility = {}, onAppInfo = {})
+                } else {
+                    SettingsContent(
+                        settings = settings, update = {}, useLocation = false, city = "Itapetininga",
+                        musicAccess = true, onLocation = {}, onCity = {}, onMusic = {}, onCalendar = {},
+                        hasCalendar = true, onDefaultHome = {}, onUpdate = {},
+                        onVolumeEverywhere = { guide = true },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Volume estilo iPhone").assertExists()
+        compose.onNodeWithText("Esquerda").assertExists()
+        compose.onNodeWithText("Em todos os apps").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/volume_settings.png")
+        compose.onNodeWithText("Em todos os apps").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/volume_guide.png")
+        compose.onNodeWithText("2. Se aparecer \"configuração restrita\"").assertExists()
     }
 }

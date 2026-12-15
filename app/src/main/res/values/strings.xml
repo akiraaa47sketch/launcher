@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Glass Launcher</string>
+    <string name="volume_service_label">Volume do Glass Launcher</string>
+    <string name="volume_service_description">Mostra a barra de volume de vidro (estilo iPhone) em todos os apps quando você aperta os botões de volume. O Glass Launcher usa este acesso só para ver os botões de volume e qual app está aberto: ele não lê nada do que aparece na tela. Em câmeras e despertadores os botões continuam com a função normal.</string>
 </resources>

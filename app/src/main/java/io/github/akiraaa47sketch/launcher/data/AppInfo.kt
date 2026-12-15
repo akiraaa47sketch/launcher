@@ -13,6 +13,10 @@ data class AppInfo(
     val user: UserHandle?,
     val label: String,
     val isMainProfile: Boolean = true,
+    /** Its folder in the app library. */
+    val category: AppCategory = AppCategory.Other,
+    /** When it was installed (ms), 0 if unknown: the library shows the latest. */
+    val installedAt: Long = 0L,
 ) {
     val packageName: String get() = component.packageName
 

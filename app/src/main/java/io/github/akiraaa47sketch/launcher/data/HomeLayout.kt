@@ -178,6 +178,11 @@ data class HomeLayout(
         page.blocks.any { it is AppGrid && key in it.apps }
     }
 
+    /** The apps of the home screen: the dock first, then page by page (without the drawer button). */
+    val appKeys: List<String>
+        get() = (dock + pages.flatMap { page -> page.blocks.filterIsInstance<AppGrid>().flatMap { it.apps } })
+            .filterNotNull().filter { it != DRAWER_KEY }.distinct()
+
     fun pageOf(blockId: Long): Int = pages.indexOfFirst { page -> page.blocks.any { it.id == blockId } }
 
     fun block(id: Long): Block? = pages.firstNotNullOfOrNull { page -> page.blocks.firstOrNull { it.id == id } }

@@ -518,6 +518,30 @@ object Glyphs {
         drawPath(corners, color, style = st)
     }
 
+    /** A speaker with as many waves as the volume [level] (0..1) asks for; crossed out at 0. */
+    fun DrawScope.speaker(color: Color, level: Float) = grid24 { u ->
+        val body = Path().apply {
+            moveTo(3.4f * u, 9.2f * u); lineTo(6.9f * u, 9.2f * u); lineTo(11.2f * u, 5.2f * u)
+            lineTo(11.2f * u, 18.8f * u); lineTo(6.9f * u, 14.8f * u); lineTo(3.4f * u, 14.8f * u); close()
+        }
+        roundedFill(body, color, u)
+        if (level <= 0f) {
+            drawLine(color, Offset(15f * u, 9.6f * u), Offset(19.8f * u, 14.4f * u), 1.8f * u, StrokeCap.Round)
+            drawLine(color, Offset(19.8f * u, 9.6f * u), Offset(15f * u, 14.4f * u), 1.8f * u, StrokeCap.Round)
+        } else {
+            val stroke = Stroke(1.8f * u, cap = StrokeCap.Round)
+            val waves = when {
+                level < 0.34f -> 1
+                level < 0.67f -> 2
+                else -> 3
+            }
+            for (i in 0 until waves) {
+                val r = (3.4f + 3f * i) * u
+                drawArc(color, -48f, 96f, false, Offset(12f * u - r, 12f * u - r), Size(2 * r, 2 * r), style = stroke)
+            }
+        }
+    }
+
     /** A pane of glass with two glints; crossed out when [on] is false. */
     fun DrawScope.glass(color: Color, on: Boolean = true) = grid24 { u ->
         drawRoundRect(color, Offset(4f * u, 4f * u), Size(16f * u, 16f * u), CornerRadius(4.5f * u), style = stroke(u))

@@ -4,9 +4,13 @@ Launcher de tela inicial para Android com efeito de vidro (glassmorphism):
 relógio, clima, bateria, música, pesquisa do Google, agenda, previsão, notas,
 widgets de outros apps, apps em blocos de vidro e dock. Apps e widgets mudam de
 lugar arrastando com o dedo, dá para redimensionar e trocar tudo, e o vidro se
-ajusta a qualquer papel de parede. Funciona no Android 8.0 ou mais novo.
+ajusta a qualquer papel de parede. A gaveta organiza os apps em pastas por
+categoria (como a Biblioteca de Apps do iPhone) e os botões de volume mostram
+uma barra de vidro no estilo do iPhone. Funciona no Android 8.0 ou mais novo.
 
 ![Tela inicial, gaveta de apps e menu de app](docs/preview.jpg)
+
+![Biblioteca de apps, pasta aberta, lista de A a Z e a barra de volume](docs/preview-library.jpg)
 
 ![Editando a tela inicial, ajustes do vidro, outro papel de parede e mais widgets](docs/preview-customize.jpg)
 
@@ -32,7 +36,7 @@ ajusta a qualquer papel de parede. Funciona no Android 8.0 ou mais novo.
 
 | Gesto | O que faz |
 |---|---|
-| Deslizar para cima (ou botão ⋮⋮⋮ do dock) | Gaveta com todos os apps e busca (ela acompanha o dedo) |
+| Deslizar para cima (ou botão ⋮⋮⋮ da gaveta) | Gaveta com todos os apps em pastas e a busca (ela acompanha o dedo) |
 | Deslizar para baixo | Abre a barra de notificações |
 | Deslizar para os lados | Outras páginas |
 | Tocar e segurar o fundo | Menu: editar, adicionar widget, papel de parede, aparência, configurações |
@@ -41,11 +45,44 @@ ajusta a qualquer papel de parede. Funciona no Android 8.0 ou mais novo.
 | Segurar e arrastar um app ou widget | Muda de lugar (veja abaixo) |
 | Tocar num espaço vazio (+) | Escolher um app para aquele lugar |
 | Botão Início | Fecha o que estiver aberto e volta para a primeira página |
+| Botões de volume | Barra de volume de vidro no lado da tela (arraste nela para ajustar) |
 
 Os cards também respondem ao toque: relógio → alarmes,
 clima → previsão completa, linha de eventos → agenda, bateria → uso da bateria, música → abre o player
 (com tocar/pausar, anterior, próxima, aleatório e saída de áudio), Google →
 pesquisa, microfone → pesquisa por voz, câmera colorida → Google Lens.
+
+Os widgets são animados: quando a música muda (ou você toca em ⏭ / ⏮), a capa
+e o título deslizam para a próxima; a capa "respira" ao pausar e tocar; no
+relógio, no clima e na bateria só os números que mudam rolam; o arco da
+bateria enche; os ponteiros do relógio analógico andam; e todo widget afunda
+um pouco quando tocado.
+
+## Gaveta de apps (Biblioteca)
+
+Deslizando para cima, os apps aparecem em **pastas de vidro por categoria**,
+duas por linha, como a Biblioteca de Apps do iPhone:
+
+- **Sugestões** (os apps que você mais abre ultimamente) e **Adições
+  Recentes** (os últimos instalados) vêm primeiro; depois Social,
+  Entretenimento, Produtividade e Finanças, Utilitários, Jogos e as outras,
+  das que você mais usa para as que menos usa.
+- Cada pasta mostra três apps grandes, que abrem com um toque, e um canto com
+  mais quatro pequenos: toque nele para **abrir a pasta** inteira, que cresce
+  a partir do card.
+- Toque na barra **Biblioteca de Apps** para ver a **lista de A a Z**, com o
+  índice de letras do lado (arraste o dedo nele para pular), ou digite para
+  buscar. **Cancelar** (ou voltar) fecha a lista.
+- Segure um app para o menu ou arraste-o para a tela inicial.
+- Prefere a gaveta antiga, com todos os apps numa grade? Em **Aparência →
+  Apps → Gaveta de apps**, escolha **Grade**.
+
+## Botão da gaveta
+
+O botão ⋮⋮⋮ funciona como um app: segure e arraste para qualquer lugar da tela
+inicial ou do dock. Para tirá-lo, arraste até **Remover** (ou desligue em
+**Configurações → Tela inicial → Botão da gaveta**); a gaveta continua abrindo
+deslizando para cima. Para trazer de volta, ligue a mesma opção.
 
 ## Arrastar apps e widgets
 
@@ -94,7 +131,8 @@ Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do pain
   fundo.
 - **Cor:** *Automática* (segue as cores do papel de parede), roxo, azul, ciano,
   verde, amarelo, laranja, vermelho, rosa ou neutro.
-- **Apps:** tamanho dos ícones, 4 ou 5 colunas, nomes dos apps e dock.
+- **Apps:** tamanho dos ícones, 4 ou 5 colunas, a gaveta (*Biblioteca* ou
+  *Grade*), nomes dos apps e dock.
 - **Animações:** como as páginas passam (*Deslizar*, *Profundidade* ou
   *Cartas*) e o zoom da tela inicial quando você volta de um app.
 - **Voltar ao visual original** desfaz tudo.
@@ -129,6 +167,30 @@ bloqueada ("configuração restrita") até você liberar. Toque no card de músi
 Depois é só dar play no Spotify. Os botões ▶ ⏭ ⏮ do card funcionam mesmo sem
 o acesso.
 
+## Volume estilo iPhone
+
+Na tela inicial, os botões de volume mostram uma **barra de vidro** no lado da
+tela, perto dos botões, como no iPhone: ela enche de baixo para cima conforme
+o volume, estica um pouco quando você passa do máximo ou do mínimo, e dá para
+**arrastar o dedo nela** para ajustar. Ela some sozinha. Em **Configurações →
+Volume** você escolhe o lado (esquerda ou direita) ou desliga para voltar à
+barra do sistema.
+
+**Em todos os apps:** para a barra aparecer por cima de qualquer app, o
+Android pede um serviço de acessibilidade, que só vê os botões de volume e
+qual app está aberto (nada do que aparece na tela). Em **Configurações →
+Volume → Em todos os apps**, siga os passos:
+
+1. Abra **Acessibilidade**, toque em **Volume do Glass Launcher** (às vezes
+   dentro de *Apps instalados*) e ligue.
+2. Se aparecer **configuração restrita** (app instalado fora da Play Store,
+   Android 13 ou mais novo), abra *Informações do app*, toque em **⋮** →
+   **Permitir configurações restritas** e volte ao passo 1.
+
+Durante chamadas, com a tela apagada, em apps de câmera e despertador (onde os
+botões tiram foto ou adiam o alarme) e quando a música toca em outro aparelho
+(Spotify Connect, Chromecast), os botões continuam com a função normal.
+
 ## Desempenho (120 Hz)
 
 O launcher pede a taxa de atualização mais alta da tela (120 Hz, 144 Hz…).
@@ -148,6 +210,7 @@ na hora, acompanha o dedo e rola sem recriar nada.
 | Agenda | Próximo evento no relógio e o widget de agenda. |
 | Acesso a notificações | Card de música: ver o que está tocando e controlar Spotify, YouTube Music, Deezer etc. |
 | Acesso a todos os arquivos (Android 13+) ou Armazenamento (8.1 a 12) | Usar o papel de parede do celular por trás do vidro. |
+| Acessibilidade (Volume do Glass Launcher) | Barra de volume por cima dos outros apps. Na tela inicial ela funciona sem isso. |
 
 ## Atualizações
 
@@ -163,9 +226,10 @@ mesma chave.
 - APK: `./gradlew assembleRelease` → `app/build/outputs/apk/release/`
 - Testes e capturas de tela (Robolectric + Roborazzi, com dados iguais aos da
   imagem de referência): `./gradlew recordRoborazziDebug` → `app/screenshots/`.
-  Inclui testes do layout da tela inicial, das cores do papel de parede e dos
-  fluxos do app (menu, adicionar widget, redimensionar e arrastar apps e
-  widgets com um dedo simulado).
+  Inclui testes do layout da tela inicial, das cores do papel de parede, das
+  categorias da gaveta, do volume e dos fluxos do app (menu, adicionar widget,
+  redimensionar e arrastar apps e widgets com um dedo simulado, pastas e busca
+  da gaveta, teclas de volume).
 - Papel de parede padrão: `python3 tools/wallpaper/generate_wallpaper.py`
   (precisa de `numpy` e `Pillow`)
 - Assinatura: `keystore/glass-launcher.jks` (alias e senhas `glasslauncher`).

@@ -1,0 +1,84 @@
+package io.github.akiraaa47sketch.launcher.data
+
+import android.content.Context
+import android.media.AudioManager
+import androidx.test.core.app.ApplicationProvider
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class VolumeTest {
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val volume = VolumeControl(context)
+    private val max get() = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+
+    @Before
+    fun start() {
+        audio.mode = AudioManager.MODE_NORMAL
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, max / 2, 0)
+    }
+
+    @Test
+    fun theKeysMoveTheMusicVolumeStepByStep() {
+        val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val up = volume.step(up = true)
+        assertEquals(before + 1, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+        assertEquals((before + 1f) / max, up.level, 0.001f)
+        assertEquals(0, up.pastEnd)
+        volume.step(up = false)
+        volume.step(up = false)
+        assertEquals(before - 1, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+    }
+
+    @Test
+    fun pastTheEndsTheBarIsToldWhichWay() {
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
+        assertEquals(VolumeEvent(1f, pastEnd = 1), volume.step(up = true))
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        assertEquals(VolumeEvent(0f, pastEnd = -1), volume.step(up = false))
+    }
+
+    @Test
+    fun theFingerSetsItAndGetsTheNearestStep() {
+        val got = volume.set(0.52f)
+        val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        assertEquals(Math.round(0.52f * max), index)
+        assertEquals(index.toFloat() / max, got, 0.001f)
+        assertEquals(0f, volume.set(-0.3f), 0.001f)
+        assertEquals(1f, volume.set(1.4f), 0.001f)
+    }
+
+    @Test
+    fun callsKeepTheirOwnVolume() {
+        assertTrue(volume.handlesKeys())
+        audio.mode = AudioManager.MODE_IN_CALL
+        assertFalse(volume.handlesKeys())
+        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        assertFalse(volume.handlesKeys())
+    }
+
+    @Test
+    fun theSettingsOfTheBarAreKept() {
+        val changed = LauncherSettings(volumeHud = false, volumeSide = VolumeSide.Right, drawerStyle = DrawerStyle.Grid)
+        assertEquals(changed, LauncherSettings.fromJson(changed.toJson()))
+        // saved by an older version: the bar is on, on the left
+        val old = JSONObject(LauncherSettings().toJson()).apply {
+            remove("volumeHud")
+            remove("volumeSide")
+        }.toString()
+        val read = LauncherSettings.fromJson(old)
+        assertTrue(read.volumeHud)
+        assertEquals(VolumeSide.Left, read.volumeSide)
+        assertEquals(VolumeSide.Left, LauncherSettings.fromJson("""{"volumeSide":"Middle"}""").volumeSide)
+    }
+}

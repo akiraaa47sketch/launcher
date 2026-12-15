@@ -12,7 +12,9 @@ import io.github.akiraaa47sketch.launcher.data.AgendaEvent
 import io.github.akiraaa47sketch.launcher.data.AppDrop
 import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.AppInfo
+import io.github.akiraaa47sketch.launcher.data.AppLibrary
 import io.github.akiraaa47sketch.launcher.data.AppRepository
+import io.github.akiraaa47sketch.launcher.data.AppUsage
 import io.github.akiraaa47sketch.launcher.data.BlockDrop
 import io.github.akiraaa47sketch.launcher.data.CalendarRepository
 import io.github.akiraaa47sketch.launcher.data.CalendarState
@@ -22,9 +24,12 @@ import io.github.akiraaa47sketch.launcher.data.HomeLayout
 import io.github.akiraaa47sketch.launcher.data.IconLoader
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.LayoutStore
+import io.github.akiraaa47sketch.launcher.data.LibraryFolder
 import io.github.akiraaa47sketch.launcher.data.MediaRepository
 import io.github.akiraaa47sketch.launcher.data.PageFits
 import io.github.akiraaa47sketch.launcher.data.SettingsStore
+import io.github.akiraaa47sketch.launcher.data.VolumeControl
+import io.github.akiraaa47sketch.launcher.data.VolumeEvent
 import io.github.akiraaa47sketch.launcher.data.Slot
 import io.github.akiraaa47sketch.launcher.data.WallpaperRepository
 import io.github.akiraaa47sketch.launcher.data.WeatherRepository
@@ -35,6 +40,7 @@ import io.github.akiraaa47sketch.launcher.data.WidgetProvider
 import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import io.github.akiraaa47sketch.launcher.ui.home.HomeModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +67,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val media = MediaRepository(application)
     val widgets = WidgetHostManager(application)
     private val calendarRepository = CalendarRepository(application)
+    private val usage = AppUsage(application)
 
     val settings: StateFlow<LauncherSettings> = settingsStore.settings
 
@@ -73,6 +80,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Emits when the home button is pressed while the launcher is already open. */
     val homePressed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
+    /** The media volume, which the volume keys change here with the launcher's own bar. */
+    val volume = VolumeControl(application)
+    val volumeEvents = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Whether the volume keys show the launcher's bar now (not during a call, or when turned off). */
+    fun handlesVolumeKeys(): Boolean = settings.value.volumeHud && volume.handlesKeys()
+
+    fun volumeKey(up: Boolean) {
+        volumeEvents.tryEmit(volume.step(up))
+    }
+
     /** Something was just put on the home screen: it is shown, selected, in edit mode. */
     data class Added(val page: Int, val block: Long, val item: Long?)
 
@@ -83,6 +101,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeModel())
 
     val layout: HomeLayout? get() = layoutStore.layout.value
+
+    /** The folders of the app library (see [AppLibrary]). */
+    val library: StateFlow<List<LibraryFolder>> = combine(apps.apps, usage.usage, layoutStore.layout) { list, used, layout ->
+        withContext(Dispatchers.Default) {
+            AppLibrary.build(list, used, layout?.appKeys ?: emptyList(), System.currentTimeMillis())
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** An app was opened from the launcher: it is suggested more in the library. */
+    fun opened(app: AppInfo) = usage.opened(app.key)
 
     init {
         apps.onPackageChanged = { icons.forget(it) }

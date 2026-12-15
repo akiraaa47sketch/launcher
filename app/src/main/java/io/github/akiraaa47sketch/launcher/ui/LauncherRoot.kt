@@ -30,7 +30,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.github.akiraaa47sketch.launcher.data.BlockDrop
+import io.github.akiraaa47sketch.launcher.data.DrawerStyle
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
+import io.github.akiraaa47sketch.launcher.data.VolumeSide
 import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import io.github.akiraaa47sketch.launcher.ui.drag.AppDragSource
 import io.github.akiraaa47sketch.launcher.ui.drag.DragController
@@ -42,6 +44,8 @@ import io.github.akiraaa47sketch.launcher.ui.drag.DropZones
 import io.github.akiraaa47sketch.launcher.ui.drag.dragHost
 import io.github.akiraaa47sketch.launcher.ui.drawer.drawerTileSize
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassPositions
+import io.github.akiraaa47sketch.launcher.ui.volume.VolumeHud
+import io.github.akiraaa47sketch.launcher.volume.VolumeKeyService
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicText
@@ -78,6 +82,7 @@ import io.github.akiraaa47sketch.launcher.data.Slot
 import io.github.akiraaa47sketch.launcher.data.WidgetItem
 import io.github.akiraaa47sketch.launcher.data.WidgetProvider
 import io.github.akiraaa47sketch.launcher.ui.drawer.AppDrawer
+import io.github.akiraaa47sketch.launcher.ui.drawer.LibraryMetrics
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
@@ -140,6 +145,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val systemProblem by vm.wallpapers.systemProblem.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val iconVersion by vm.apps.iconVersion.collectAsStateWithLifecycle()
+    val library by vm.library.collectAsStateWithLifecycle()
     val battery by rememberBatteryInfo()
     val now by rememberNow()
     val is24h = remember(now) { DateFormat.is24HourFormat(context) }
@@ -152,6 +158,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val drawerGrid = rememberLazyGridState()
     val drawerVelocity = remember { floatArrayOf(0f) }
     var rootHeight by remember { mutableFloatStateOf(1f) }
+    var rootWidth by remember { mutableFloatStateOf(0f) }
     val homeZoom = remember { Animatable(1f) }
     val drag = remember { DragController(scope) }
     drag.graphics = LocalGraphicsContext.current
@@ -164,6 +171,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     var providers by remember { mutableStateOf<List<WidgetProvider>?>(null) }
     var useLocation by remember { mutableStateOf(vm.weather.useLocation) }
     var wantSystemWallpaper by remember { mutableStateOf(false) }
+    var volumeEverywhere by remember { mutableStateOf(VolumeKeyService.isOn(context)) }
 
     // while something is carried the home screen shows where it would go
     val session = drag.session
@@ -229,6 +237,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     }
 
     LifecycleResumeEffect(Unit) {
+        volumeEverywhere = VolumeKeyService.isOn(context)
         if (wantSystemWallpaper) {
             wantSystemWallpaper = false
             if (vm.wallpapers.canReadSystem()) useSystemWallpaper()
@@ -339,7 +348,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
             view.getLocationOnScreen(location)
             AndroidRect(it).apply { offset(location[0], location[1]) }
         }
-        if (!vm.apps.launch(app, screenBounds, options)) toast("Não foi possível abrir ${app.label}")
+        if (vm.apps.launch(app, screenBounds, options)) vm.opened(app) else toast("Não foi possível abrir ${app.label}")
     }
 
     /** Lets the drawer go: it springs open or closed, keeping the speed of the finger (progress/s). */
@@ -641,9 +650,20 @@ fun LauncherRoot(vm: LauncherViewModel) {
     // the icons of the drawer are made before it is opened
     val density = LocalDensity.current
     val drawerIconPx = with(density) { (drawerTileSize(settings.columns, settings.iconScale) * 0.8f).roundToPx() }
-    LaunchedEffect(allApps, drawerIconPx) {
+    val libraryStyle = settings.drawerStyle == DrawerStyle.Library
+    LaunchedEffect(allApps, drawerIconPx, libraryStyle) {
         delay(800)
-        vm.icons.preload(allApps.map { it.key }, drawerIconPx)
+        if (!libraryStyle) vm.icons.preload(allApps.map { it.key }, drawerIconPx)
+    }
+    // the library: the big apps of each folder and the small ones of its corner
+    LaunchedEffect(library, rootWidth, libraryStyle) {
+        if (!libraryStyle || rootWidth <= 0f) return@LaunchedEffect
+        delay(800)
+        val m = LibraryMetrics(with(density) { rootWidth.toDp() })
+        val big = with(density) { m.bigIcon.roundToPx() }
+        val small = with(density) { m.smallIcon.roundToPx() }
+        vm.icons.preload(library.flatMap { folder -> folder.apps.take(4).map { it.key } }.distinct(), big)
+        vm.icons.preload(library.flatMap { folder -> folder.apps.drop(3).take(4).map { it.key } }.distinct(), small)
     }
 
     val hosted: HostedContent = remember {
@@ -680,7 +700,10 @@ fun LauncherRoot(vm: LauncherViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .onSizeChanged { rootHeight = it.height.toFloat().coerceAtLeast(1f) }
+                    .onSizeChanged {
+                        rootHeight = it.height.toFloat().coerceAtLeast(1f)
+                        rootWidth = it.width.toFloat()
+                    }
                     .dragHost(drag),
             ) {
                 HomeScreen(
@@ -744,6 +767,8 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 AppDragSource { app, start -> drag.start(DragPayload.App(app, Slot.Drawer), start) }
                             },
                             visible = !drawerHidden,
+                            style = settings.drawerStyle,
+                            library = library,
                         )
                     }
                 }
@@ -884,6 +909,14 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             },
                             drawerButton = home.layout.hasDrawerButton,
                             onDrawerButton = { vm.setDrawerButton(!home.layout.hasDrawerButton) },
+                            volumeEverywhere = volumeEverywhere,
+                            onVolumeEverywhere = { sheet = Sheet.Volume },
+                        )
+
+                        Sheet.Volume -> VolumeContent(
+                            isOn = volumeEverywhere,
+                            onAccessibility = { SystemActions.openAccessibility(context) },
+                            onAppInfo = { SystemActions.openAppSettings(context) },
                         )
 
                         Sheet.Music -> MusicContent(
@@ -940,6 +973,17 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             }
                         }
                     }
+                }
+
+                // the volume keys: a glass bar by the side buttons, like the iPhone's
+                if (settings.volumeHud) {
+                    VolumeHud(
+                        events = vm.volumeEvents,
+                        initialLevel = vm.volume::level,
+                        onSet = vm.volume::set,
+                        left = settings.volumeSide == VolumeSide.Left,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import org.robolectric.shadows.ShadowToast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -242,6 +243,11 @@ class DragAndDropFlowTest {
         compose.mainClock.advanceTimeBy(1000)
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/drag_drawer_open.png")
+        // the apps of the test belong to no category: their folder is "Outros"
+        compose.onNodeWithContentDescription("Abrir Outros").performClick()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
         pickUp(tileOf("App 15"))
         compose.onRoot().captureRoboImage("screenshots/drag_drawer_picked.png")
         moveTo(dock[2], steps = 14)

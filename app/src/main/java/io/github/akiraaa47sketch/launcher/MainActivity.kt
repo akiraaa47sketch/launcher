@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -60,6 +61,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The volume keys show the launcher's glass bar (like the iPhone) instead of the system one. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val up = volumeKeyUp(keyCode)
+        if (up == null || !vm.handlesVolumeKeys()) return super.onKeyDown(keyCode, event)
+        // held down, the key repeats and the volume keeps going
+        vm.volumeKey(up)
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (volumeKeyUp(keyCode) != null && vm.handlesVolumeKeys()) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    /** true for volume up, false for volume down, null for any other key. */
+    private fun volumeKeyUp(keyCode: Int): Boolean? = when (keyCode) {
+        KeyEvent.KEYCODE_VOLUME_UP -> true
+        KeyEvent.KEYCODE_VOLUME_DOWN -> false
+        else -> null
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
@@ -74,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        focused = false
         vm.onStop()
     }
 
@@ -85,6 +113,13 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         vm.onPause()
+    }
+
+    companion object {
+        /** Whether the home screen gets the keys now: the volume service leaves them to it then. */
+        @Volatile
+        var focused = false
+            internal set
     }
 
     @Deprecated("The widget setup screen can only answer here")

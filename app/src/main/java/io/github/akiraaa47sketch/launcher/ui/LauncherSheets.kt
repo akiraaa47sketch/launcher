@@ -9,8 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.BuildConfig
 import io.github.akiraaa47sketch.launcher.data.ColorMode
+import io.github.akiraaa47sketch.launcher.data.DrawerStyle
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.PageEffect
+import io.github.akiraaa47sketch.launcher.data.VolumeSide
 import io.github.akiraaa47sketch.launcher.data.SystemWallpaperProblem
 import io.github.akiraaa47sketch.launcher.data.WallpaperSource
 import io.github.akiraaa47sketch.launcher.data.WidgetKind
@@ -36,6 +38,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pin
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.plus
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.refresh
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.search
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speaker
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speed
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.widgets
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.zoom
@@ -51,7 +54,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.Palette
 
 /** The sheets opened from the home screen. */
-enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note }
+enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note, Volume }
 
 @Composable
 fun HomeMenuContent(
@@ -110,6 +113,13 @@ fun AppearanceContent(settings: LauncherSettings, update: ((LauncherSettings) ->
         label = { "$it colunas" },
         onSelect = { n -> update { it.copy(columns = n) } },
     )
+    SheetText("Gaveta de apps")
+    ChoiceChips(
+        options = DrawerStyle.entries,
+        selected = settings.drawerStyle,
+        label = { it.title },
+        onSelect = { style -> update { it.copy(drawerStyle = style) } },
+    )
     SheetRow("Nomes dos apps", { search(it) }, trailing = { GlassSwitch(settings.showLabels) }) {
         update { it.copy(showLabels = !it.showLabels) }
     }
@@ -133,6 +143,7 @@ fun AppearanceContent(settings: LauncherSettings, update: ((LauncherSettings) ->
             it.copy(
                 glass = GlassSettings(), colorMode = ColorMode.Auto, iconSize = 0.5f, columns = 4,
                 showLabels = true, showDock = true, pageEffect = PageEffect.Slide, zoomOnReturn = true,
+                drawerStyle = DrawerStyle.Library,
             )
         }
     }
@@ -195,6 +206,8 @@ fun SettingsContent(
     onUpdate: () -> Unit,
     drawerButton: Boolean = true,
     onDrawerButton: () -> Unit = {},
+    volumeEverywhere: Boolean = false,
+    onVolumeEverywhere: () -> Unit = {},
 ) {
     SheetTitle("Glass Launcher", "Versão ${BuildConfig.VERSION_NAME}")
     SheetSection("Tela inicial")
@@ -204,6 +217,26 @@ fun SettingsContent(
         trailing = { GlassSwitch(drawerButton) },
         onClick = onDrawerButton,
     )
+    SheetSection("Volume")
+    SheetRow(
+        "Volume estilo iPhone", { speaker(it, 0.6f) },
+        if (settings.volumeHud) "Barra de vidro ao apertar os botões de volume" else "Desligado: aparece a barra do sistema",
+        trailing = { GlassSwitch(settings.volumeHud) },
+    ) { update { it.copy(volumeHud = !it.volumeHud) } }
+    if (settings.volumeHud) {
+        SheetText("Lado da barra")
+        ChoiceChips(
+            options = VolumeSide.entries,
+            selected = settings.volumeSide,
+            label = { it.title },
+            onSelect = { side -> update { it.copy(volumeSide = side) } },
+        )
+        SheetRow(
+            "Em todos os apps", { widgets(it) },
+            if (volumeEverywhere) "Ligado: a barra aparece por cima de qualquer app" else "Só na tela inicial: toque para ver como ligar",
+            onClick = onVolumeEverywhere,
+        )
+    }
     SheetSection("Desempenho")
     SheetRow(
         "Taxa de atualização máxima", { speed(it) },
@@ -266,6 +299,40 @@ fun MusicContent(hasAccess: Boolean, onAppInfo: () -> Unit, onAccess: () -> Unit
         onClick = onAccess,
     )
     SheetText("Se não aparecer o ⋮ no passo 1, pule direto para o passo 2. Os botões ▶ ⏭ ⏮ do card funcionam mesmo sem o acesso.")
+    Spacer(Modifier.height(8.dp))
+}
+
+/** How to let the volume bar show over the other apps, step by step. */
+@Composable
+fun VolumeContent(isOn: Boolean, onAccessibility: () -> Unit, onAppInfo: () -> Unit) {
+    SheetTitle(
+        "Volume em todos os apps",
+        if (isOn) "Ligado: a barra aparece por cima de qualquer app" else "Precisa de um acesso de acessibilidade",
+    )
+    if (isOn) {
+        SheetText(
+            "Aperte os botões de volume em qualquer app: a barra aparece no lado da tela. " +
+                "Em câmeras e despertadores os botões continuam com a função normal.",
+        )
+        Spacer(Modifier.height(8.dp))
+        SheetRow("Gerenciar acesso", { gear(it) }, "Configurações de acessibilidade", onClick = onAccessibility)
+        return
+    }
+    SheetText(
+        "Para a barra aparecer por cima dos outros apps, o Android pede que o Glass Launcher veja os botões " +
+            "de volume (um serviço de acessibilidade). Ele não lê nada do que aparece na tela.",
+    )
+    SheetRow(
+        "1. Ligar \"Volume do Glass Launcher\"", { speaker(it, 0.6f) },
+        "Em Acessibilidade (às vezes dentro de \"Apps instalados\"), abra e ligue",
+        onClick = onAccessibility,
+    )
+    SheetRow(
+        "2. Se aparecer \"configuração restrita\"", { info(it) },
+        "Em Informações do app, toque em ⋮ (canto de cima), em \"Permitir configurações restritas\" e volte ao passo 1",
+        onClick = onAppInfo,
+    )
+    SheetText("O Android bloqueia esse acesso para apps instalados fora da Play Store até você permitir no passo 2.")
     Spacer(Modifier.height(8.dp))
 }
 

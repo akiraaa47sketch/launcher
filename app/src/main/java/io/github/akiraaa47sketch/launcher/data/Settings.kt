@@ -47,6 +47,20 @@ enum class PageEffect(val title: String) {
     Cards("Cartas"),
 }
 
+/** How the drawer shows the apps. */
+enum class DrawerStyle(val title: String) {
+    /** Folders by category, with suggestions and the apps added lately (like the iPhone). */
+    Library("Biblioteca"),
+    /** Every app, in alphabetical order. */
+    Grid("Grade"),
+}
+
+/** Which side of the screen the volume bar comes out of. */
+enum class VolumeSide(val title: String) {
+    Left("Esquerda"),
+    Right("Direita"),
+}
+
 /** Everything the user can change in the look of the launcher. */
 @Immutable
 data class LauncherSettings(
@@ -64,6 +78,10 @@ data class LauncherSettings(
     val pageEffect: PageEffect = PageEffect.Slide,
     /** The home screen comes forward when it is shown again (after an app). */
     val zoomOnReturn: Boolean = true,
+    val drawerStyle: DrawerStyle = DrawerStyle.Library,
+    /** The volume keys show the launcher's glass bar (like the iPhone) instead of the system one. */
+    val volumeHud: Boolean = true,
+    val volumeSide: VolumeSide = VolumeSide.Left,
 ) {
     val iconScale: Float get() = 0.8f + 0.4f * iconSize
 
@@ -84,6 +102,9 @@ data class LauncherSettings(
         put("fps", showFps)
         put("pageEffect", pageEffect.name)
         put("zoomOnReturn", zoomOnReturn)
+        put("drawerStyle", drawerStyle.name)
+        put("volumeHud", volumeHud)
+        put("volumeSide", volumeSide.name)
     }.toString()
 
     companion object {
@@ -112,6 +133,9 @@ data class LauncherSettings(
                     showFps = o.optBoolean("fps", d.showFps),
                     pageEffect = runCatching { PageEffect.valueOf(o.optString("pageEffect")) }.getOrDefault(d.pageEffect),
                     zoomOnReturn = o.optBoolean("zoomOnReturn", d.zoomOnReturn),
+                    drawerStyle = runCatching { DrawerStyle.valueOf(o.optString("drawerStyle")) }.getOrDefault(d.drawerStyle),
+                    volumeHud = o.optBoolean("volumeHud", d.volumeHud),
+                    volumeSide = runCatching { VolumeSide.valueOf(o.optString("volumeSide")) }.getOrDefault(d.volumeSide),
                 )
             }.getOrDefault(LauncherSettings())
         }
