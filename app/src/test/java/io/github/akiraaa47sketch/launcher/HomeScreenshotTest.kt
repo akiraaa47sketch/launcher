@@ -30,6 +30,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextStyle
@@ -245,6 +249,8 @@ class HomeScreenshotTest {
         pageEffect: PageEffect = PageEffect.Slide,
         /** Part of the way to the next page (-0.5 to 0.5), as in the middle of a swipe. */
         pageOffset: Float = 0f,
+        data: WidgetData = this.data,
+        actions: HomeActions = object : HomeActions {},
     ) {
         HomeScreen(
             model = model,
@@ -253,7 +259,7 @@ class HomeScreenshotTest {
             pagerState = rememberPagerState(initialPage = page, initialPageOffsetFraction = pageOffset) { model.layout.pages.size },
             topInset = 46.dp,
             bottomInset = 24.dp,
-            actions = object : HomeActions {},
+            actions = actions,
             edit = edit,
             editActions = editActions,
             hosted = hosted,
@@ -266,6 +272,70 @@ class HomeScreenshotTest {
     fun home() {
         render { Home(it) }
         compose.onRoot().captureRoboImage("screenshots/home.png")
+    }
+
+    /** Another cover: a warm gradient with a ring, unlike the first one. */
+    private fun otherArt(): androidx.compose.ui.graphics.ImageBitmap {
+        val size = 220
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), 0xFFE0563B.toInt(), 0xFF3B1A6B.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 14f
+        paint.color = 0xCCFFE7B0.toInt()
+        canvas.drawCircle(size / 2f, size / 2f, size * 0.28f, paint)
+        return bitmap.asImageBitmap()
+    }
+
+    /** "Próxima" on the music card: the next song comes in from the right while the other leaves. */
+    @Test
+    fun musicSkip() {
+        var playing by mutableStateOf(media)
+        val next = media.copy(title = "Change (In the House of Flies)", artist = "Deftones", art = otherArt(), position = 0)
+        render {
+            Home(
+                it,
+                data = data.copy(media = playing),
+                actions = object : HomeActions {
+                    override fun mediaNext() {
+                        playing = next
+                    }
+                },
+            )
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Próxima").performClick()
+        compose.mainClock.advanceTimeBy(140)
+        compose.onRoot().captureRoboImage("screenshots/music_skip.png")
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Change (In the House of Flies)").assertExists()
+        compose.onNodeWithText("My Own Summer").assertDoesNotExist()
+        compose.onRoot().captureRoboImage("screenshots/music_skipped.png")
+    }
+
+    /** A minute later: the last digit of the clock rolls up, the others stay. */
+    @Test
+    fun clockRoll() {
+        var time by mutableStateOf(now)
+        var battery by mutableStateOf(BatteryInfo(78, false))
+        render { Home(it, data = data.copy(now = time, battery = battery)) }
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            time = now + 60_000L
+            battery = BatteryInfo(79, true)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().captureRoboImage("screenshots/clock_roll.png")
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("21:48").assertExists()
+        compose.onNodeWithText("79%").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/clock_rolled.png")
     }
 
     @Test

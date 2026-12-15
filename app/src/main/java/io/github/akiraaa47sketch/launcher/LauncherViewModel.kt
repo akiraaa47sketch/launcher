@@ -16,6 +16,7 @@ import io.github.akiraaa47sketch.launcher.data.AppRepository
 import io.github.akiraaa47sketch.launcher.data.BlockDrop
 import io.github.akiraaa47sketch.launcher.data.CalendarRepository
 import io.github.akiraaa47sketch.launcher.data.CalendarState
+import io.github.akiraaa47sketch.launcher.data.DRAWER_KEY
 import io.github.akiraaa47sketch.launcher.data.DefaultLayout
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
 import io.github.akiraaa47sketch.launcher.data.IconLoader
@@ -78,7 +79,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val added = MutableSharedFlow<Added>(extraBufferCapacity = 4)
 
     val home: StateFlow<HomeModel> = combine(apps.apps, layoutStore.layout) { list, layout ->
-        HomeModel(layout ?: HomeLayout(), list.associateBy { it.key })
+        HomeModel(layout ?: HomeLayout(), list.associateBy { it.key } + (DRAWER_KEY to AppInfo.DrawerButton))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeModel())
 
     val layout: HomeLayout? get() = layoutStore.layout.value
@@ -172,6 +173,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun place(slot: Slot, app: AppInfo?) = edit { it.withApp(slot, app?.key) }
 
     fun removeGridSlot(slot: Slot.Grid) = edit { it.withoutGridSlot(slot.block, slot.index) }
+
+    /** Shows or hides the button that opens the drawer (see [HomeLayout.withDrawerButton]). */
+    fun setDrawerButton(show: Boolean) = edit { it.withDrawerButton(show) }
 
     /** Adds the app to the last page of apps; false if it's already on the home screen. */
     fun addToHome(app: AppInfo): Boolean {

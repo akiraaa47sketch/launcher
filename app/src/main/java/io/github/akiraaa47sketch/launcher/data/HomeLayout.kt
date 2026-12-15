@@ -14,8 +14,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 const val FAVORITE_COUNT = 8
-const val DOCK_COUNT = 3
+
+/** Places of the dock (the drawer button takes one of them, wherever the user puts it). */
+const val DOCK_COUNT = 4
 const val PAGE_SIZE = 20
+
+/**
+ * The button that opens the drawer. It sits in the layout like an app (in the dock
+ * or in a grid), so it can be moved around or taken away.
+ */
+const val DRAWER_KEY = "launcher:drawer"
 
 /** Most widgets that fit side by side in one row. */
 const val MAX_ROW_ITEMS = 3
@@ -388,6 +396,42 @@ data class HomeLayout(
 
     fun withNewPage(): HomeLayout = copy(pages = pages + HomePage(emptyList()))
 
+    // ------------------------------------------------------ drawer button
+
+    val hasDrawerButton: Boolean get() = contains(DRAWER_KEY)
+
+    /** The dock as it was before the drawer button could move: 3 places and the button at the end. */
+    internal fun withDrawerButtonAfterDock(): HomeLayout {
+        if (hasDrawerButton) return this
+        val slots = (dock + List(DOCK_COUNT) { null }).take(DOCK_COUNT).toMutableList()
+        if (slots.last() != null) return this
+        slots[DOCK_COUNT - 1] = DRAWER_KEY
+        return copy(dock = slots)
+    }
+
+    /**
+     * Shows or hides the drawer button. Hidden, its place gets empty (a grid that
+     * closes its gaps closes it); shown again, it takes the last free place of the
+     * dock, or goes after the last app.
+     */
+    fun withDrawerButton(show: Boolean): HomeLayout {
+        if (show == hasDrawerButton) return this
+        if (!show) {
+            val dockIndex = dock.indexOf(DRAWER_KEY)
+            if (dockIndex >= 0) return withSlotSet(Slot.Dock(dockIndex), null)
+            for (page in pages) for (block in page.blocks) {
+                if (block !is AppGrid) continue
+                val i = block.apps.indexOf(DRAWER_KEY)
+                if (i < 0) continue
+                return if (block.fixed) withSlotSet(Slot.Grid(0, block.id, i, true), null) else withoutGridSlot(block.id, i)
+            }
+            return this
+        }
+        val free = dock.indexOfLast { it == null }
+        if (free >= 0) return withSlotSet(Slot.Dock(free), DRAWER_KEY)
+        return withAddedApp(DRAWER_KEY)
+    }
+
     // ------------------------------------------------------- drag and drop
 
     /** The app at a place of the home screen (null for an empty place or the drawer). */
@@ -576,7 +620,7 @@ data class HomeLayout(
     // ---------------------------------------------------------------- json
 
     fun toJson(): String = JSONObject().apply {
-        put("version", 2)
+        put("version", 3)
         put("nextId", nextId)
         put("dock", JSONArray(dock.map { it ?: "" }))
         put("labels", JSONObject(labels))
@@ -679,12 +723,14 @@ data class HomeLayout(
                     },
                 )
             }.ifEmpty { listOf(HomePage(emptyList())) }
-            HomeLayout(
+            val layout = HomeLayout(
                 pages = pages,
                 dock = slots(o.optJSONArray("dock"), DOCK_COUNT),
                 labels = labels(o.optJSONObject("labels")),
                 nextId = maxOf(o.optLong("nextId", 1), maxId + 1),
             )
+            // before version 3 the drawer button was fixed after the 3 places of the dock
+            if (o.optInt("version", 1) < 3) layout.withDrawerButtonAfterDock() else layout
         }.getOrNull()
 
         private fun slots(a: JSONArray?, count: Int): List<String?> =
@@ -733,7 +779,8 @@ data class HomeLayout(
                 ),
             )
             val pages = listOf(main) + appPages.map { HomePage(listOf(AppGrid(next(), APPS_PAGE_GAP, it))) }
-            return HomeLayout(pages = pages, dock = dock, labels = labels, nextId = id)
+            val slots = (dock + List(DOCK_COUNT) { null }).take(DOCK_COUNT)
+            return HomeLayout(pages = pages, dock = slots, labels = labels, nextId = id).withDrawerButtonAfterDock()
         }
     }
 }

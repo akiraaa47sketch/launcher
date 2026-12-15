@@ -12,6 +12,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
+import org.robolectric.shadows.ShadowToast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.akiraaa47sketch.launcher.data.AppGrid
+import io.github.akiraaa47sketch.launcher.data.DRAWER_KEY
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
 import io.github.akiraaa47sketch.launcher.data.WidgetItem
 import io.github.akiraaa47sketch.launcher.data.WidgetKind
@@ -42,7 +45,7 @@ import org.robolectric.shadows.ShadowLauncherApps
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-420dpi")
 class DragAndDropFlowTest {
 
-    // App 01..App 08 fill the favorites, the others go to the second page; the dock is empty
+    // App 01..App 08 fill the favorites, the others go to the second page; the dock has only the drawer button
     private val labels = (1..20).map { "App %02d".format(it) }
 
     private fun key(n: Int) = "com.example.app$n/.Main"
@@ -141,7 +144,7 @@ class DragAndDropFlowTest {
             .maxBy { it.center.y }.center
     }
 
-    /** The places of the dock and its drawer button, left to right. */
+    /** The places of the dock (the drawer button is one of them), left to right. */
     private fun dockTiles(): List<Offset> {
         val height = compose.onRoot().fetchSemanticsNode().size.height
         return touchable()
@@ -163,15 +166,48 @@ class DragAndDropFlowTest {
     fun anAppGoesToTheDock() {
         skipFirstStart()
         val dock = dockTiles()
-        assertEquals("3 places and the drawer button", 4, dock.size)
+        assertEquals("4 places, the last with the drawer button", 4, dock.size)
         pickUp(tileOf("App 01"))
         moveTo(dock[1])
         compose.onRoot().captureRoboImage("screenshots/drag_app.png")
         drop()
-        assertEquals(listOf(null, key(1), null), layout.dock)
+        assertEquals(listOf(null, key(1), null, DRAWER_KEY), layout.dock)
         assertNull(favorites[0])
         // and the menu opened by the long press went away
         assertEquals(0, compose.onAllNodesWithText("Informações do app").fetchSemanticsNodes().size)
+    }
+
+    /** The drawer button goes anywhere, still opens the drawer, and can be taken away and brought back. */
+    @Test
+    fun theDrawerButtonMoves() {
+        skipFirstStart()
+        pickUp(dockTiles()[3])
+        moveTo(dockTiles()[0])
+        compose.onRoot().captureRoboImage("screenshots/drag_drawer_button.png")
+        drop()
+        assertEquals(listOf(DRAWER_KEY, null, null, null), layout.dock)
+
+        // a tap on it, now on the left, opens the drawer (with its search field)
+        compose.onRoot().performTouchInput { click(dockTiles()[0]) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().count { onScreen(it.boundsInRoot) })
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+
+        // dropped on "Remover" it goes, and the settings bring it back to the dock
+        pickUp(dockTiles()[0])
+        moveTo(finger + Offset(0f, -300f), steps = 6)
+        moveTo(bounds("Remover").center)
+        drop()
+        assertEquals(listOf(null, null, null, null), layout.dock)
+        assertEquals("Botão da gaveta removido. Para trazer de volta: Configurações", ShadowToast.getTextOfLatestToast())
+        vm.setDrawerButton(true)
+        compose.waitForIdle()
+        assertEquals(listOf(null, null, null, DRAWER_KEY), layout.dock)
     }
 
     @Test
@@ -211,7 +247,7 @@ class DragAndDropFlowTest {
         moveTo(dock[2], steps = 14)
         compose.onRoot().captureRoboImage("screenshots/drag_drawer_over_dock.png")
         drop()
-        assertEquals(listOf(null, null, key(15)), layout.dock)
+        assertEquals(listOf(null, null, key(15), DRAWER_KEY), layout.dock)
     }
 
     @Test

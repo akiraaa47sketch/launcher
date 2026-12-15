@@ -1010,7 +1010,6 @@ private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 @Composable
 private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActions, drag: DragController?) {
     val m = LocalMetrics.current
-    val theme = LocalTheme.current
     val density = LocalDensity.current
     val dockStart = 14.7f
     val centers = remember(m) { (0..3).map { with(density) { m.x(columnCenter(it) - dockStart).toPx() } } }
@@ -1027,6 +1026,7 @@ private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActi
         val tile = m.s(58f * settings.iconScale.coerceAtMost(1.1f))
         ReflowAt(centers, Modifier.fillMaxSize()) {
             val seen = HashMap<String, Int>()
+            // four places; the drawer button is one of them, wherever it was put
             for (i in 0 until DOCK_COUNT) {
                 val key = model.layout.dock.getOrNull(i)
                 val id: Any = if (key == null) "empty:$i" else "$key#${seen.merge(key, 1) { a, b -> a + b }}"
@@ -1051,9 +1051,6 @@ private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActi
                         )
                     }
                 }
-            }
-            GlassTile(size = tile, modifier = Modifier.layoutId("drawer"), onClick = actions::openDrawer) {
-                Glyph(Modifier.size(tile * 0.6f)) { dots(theme.lavender.copy(alpha = 0.92f)) }
             }
         }
     }

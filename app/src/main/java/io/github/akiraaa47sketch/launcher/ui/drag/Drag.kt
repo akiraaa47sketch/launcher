@@ -206,7 +206,7 @@ internal sealed interface SpotInfo {
         override val key get() = "item:$item"
     }
 
-    /** The dock; [centers] are the x of its places (px from its left), the last one is the drawer button. */
+    /** The dock; [centers] are the x of its places (px from its left). */
     class Dock(val centers: List<Float>) : SpotInfo {
         override val key get() = "dock"
     }
@@ -500,8 +500,8 @@ class DragController(private val scope: CoroutineScope) {
             val centers = (node.info as SpotInfo.Dock).centers
             val reach = DOCK_REACH_DP * density
             if (centers.isNotEmpty() && p.x in 0f..size.width && p.y in -reach..(size.height + reach)) {
-                val i = centers.indices.minBy { abs(centers[it] - p.x) }
-                return if (i < DOCK_COUNT) DragTarget.App(AppDrop.Dock(i)) else null
+                val i = centers.indices.minBy { abs(centers[it] - p.x) }.coerceAtMost(DOCK_COUNT - 1)
+                return DragTarget.App(AppDrop.Dock(i))
             }
         }
         for (node in spots.values) {

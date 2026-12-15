@@ -21,6 +21,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.bell
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.calendar
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.check
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.dots
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.download
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.gear
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home
@@ -192,8 +193,17 @@ fun SettingsContent(
     hasCalendar: Boolean,
     onDefaultHome: () -> Unit,
     onUpdate: () -> Unit,
+    drawerButton: Boolean = true,
+    onDrawerButton: () -> Unit = {},
 ) {
     SheetTitle("Glass Launcher", "Versão ${BuildConfig.VERSION_NAME}")
+    SheetSection("Tela inicial")
+    SheetRow(
+        "Botão da gaveta", { dots(it) },
+        if (drawerButton) "Segure e arraste o botão para mudar de lugar" else "Desligado: deslize para cima para ver os apps",
+        trailing = { GlassSwitch(drawerButton) },
+        onClick = onDrawerButton,
+    )
     SheetSection("Desempenho")
     SheetRow(
         "Taxa de atualização máxima", { speed(it) },

@@ -1,6 +1,10 @@
 package io.github.akiraaa47sketch.launcher.ui.home
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassPositions
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
@@ -47,6 +51,7 @@ import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.dots
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.plus
 import io.github.akiraaa47sketch.launcher.ui.theme.LabelShadow
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
@@ -58,17 +63,38 @@ import kotlin.math.roundToInt
 /** Changes whenever installed apps change, so icons are reloaded. */
 val LocalIconVersion = compositionLocalOf { 0 }
 
-/** Shrinks a little while pressed; long press optional. */
+/**
+ * Shrinks a little while pressed; long press optional. With [bounce] it springs
+ * back with a little bounce, the glass inside following it (for the widgets).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.pressable(
     onLongClick: (() -> Unit)? = null,
     pressedScale: Float = 0.94f,
+    bounce: Boolean = false,
     onClick: () -> Unit,
 ): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) pressedScale else 1f, label = "press")
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = when {
+            !bounce -> spring()
+            pressed -> spring(stiffness = 1400f)
+            else -> spring(dampingRatio = 0.42f, stiffness = 520f)
+        },
+        label = "press",
+    )
+    if (bounce) {
+        LaunchedEffect(Unit) {
+            snapshotFlow { scale }.collect {
+                GlassPositions.refresh()
+                withFrameNanos { }
+                GlassPositions.refresh()
+            }
+        }
+    }
     return this
         .graphicsLayer {
             scaleX = scale
@@ -84,6 +110,10 @@ fun Modifier.pressable(
 
 @Composable
 fun AppIconImage(app: AppInfo, size: Dp, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
+    if (app.isDrawerButton) {
+        DrawerButtonIcon(size, modifier)
+        return
+    }
     val source = LocalIconSource.current
     val version = LocalIconVersion.current
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
@@ -92,6 +122,15 @@ fun AppIconImage(app: AppInfo, size: Dp, modifier: Modifier = Modifier, colorFil
     }
     Box(modifier.size(size)) {
         icon?.let { Image(it, contentDescription = app.label, modifier = Modifier.fillMaxSize(), colorFilter = colorFilter) }
+    }
+}
+
+/** The dots of the drawer button, as big as an app icon of [size] looks. */
+@Composable
+fun DrawerButtonIcon(size: Dp, modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Glyph(Modifier.size(size * 0.64f)) { dots(theme.lavender.copy(alpha = 0.92f)) }
     }
 }
 

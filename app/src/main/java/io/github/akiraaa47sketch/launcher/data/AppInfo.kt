@@ -15,6 +15,19 @@ data class AppInfo(
     val isMainProfile: Boolean = true,
 ) {
     val packageName: String get() = component.packageName
+
+    /** The drawer button, which the home screen shows and moves like an app. */
+    val isDrawerButton: Boolean get() = key == DRAWER_KEY
+
+    companion object {
+        /** What the home screen knows of the drawer button. */
+        val DrawerButton = AppInfo(
+            key = DRAWER_KEY,
+            component = ComponentName("io.github.akiraaa47sketch.launcher", "drawer"),
+            user = null,
+            label = "Apps",
+        )
+    }
 }
 
 /** Where an app is: a place in a grid of the home screen, in the dock, or only in the drawer. */

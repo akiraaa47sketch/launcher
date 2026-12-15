@@ -15,7 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +54,19 @@ private val PtBr: Locale = Locale.forLanguageTag("pt-BR")
 
 // ----------------------------------------------------------- analog clock
 
+/** An angle (degrees) that ticks to a new value the short way round, with a little overshoot. */
+@Composable
+private fun rememberTickingAngle(target: Float): State<Float> {
+    val angle = remember { Animatable(target) }
+    LaunchedEffect(target) {
+        val current = angle.value
+        val delta = ((target - current) % 360f + 540f) % 360f - 180f
+        angle.animateTo(current + delta, spring(dampingRatio = 0.45f, stiffness = 260f))
+        angle.snapTo(angle.value % 360f)
+    }
+    return angle.asState()
+}
+
 @Composable
 fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
@@ -58,8 +75,12 @@ fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modif
     val date = remember(now / 60_000L) {
         SimpleDateFormat("EEE d", PtBr).format(Date(now)).replace(".", "").replaceFirstChar { it.titlecase(PtBr) }
     }
+    // the hands tick to the new minute like a real clock (a little past it, and back)
+    val minutes = cal.get(Calendar.MINUTE)
+    val minuteAngle = rememberTickingAngle(minutes * 6f)
+    val hourAngle = rememberTickingAngle((cal.get(Calendar.HOUR) + minutes / 60f) * 30f)
     GlassBox(
-        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
         contentAlignment = Alignment.Center,
@@ -81,15 +102,13 @@ fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modif
                         )
                     }
                 }
-                val minutes = cal.get(Calendar.MINUTE)
-                val hours = cal.get(Calendar.HOUR) + minutes / 60f
-                rotate(hours * 30f, c) {
+                rotate(hourAngle.value, c) {
                     drawLine(
                         theme.textPrimary, c, Offset(c.x, c.y - r * 0.5f),
                         strokeWidth = r * 0.075f, cap = StrokeCap.Round,
                     )
                 }
-                rotate(minutes * 6f, c) {
+                rotate(minuteAngle.value, c) {
                     drawLine(
                         theme.lavender, Offset(c.x, c.y + r * 0.1f), Offset(c.x, c.y - r * 0.76f),
                         strokeWidth = r * 0.045f, cap = StrokeCap.Round,
@@ -139,7 +158,7 @@ fun AgendaWidget(
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     GlassBox(
-        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
@@ -205,7 +224,7 @@ fun ForecastWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = 
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     GlassBox(
-        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
@@ -255,7 +274,7 @@ fun NoteWidget(text: String, onClick: () -> Unit, modifier: Modifier = Modifier)
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     GlassBox(
-        modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
+        modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(26f)),
         style = GlassStyle.Card,
     ) {

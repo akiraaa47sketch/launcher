@@ -112,6 +112,9 @@ import android.graphics.Rect as AndroidRect
 
 private data class AppMenu(val app: AppInfo?, val slot: Slot)
 
+/** Said when the drawer button is taken off the home screen. */
+private const val DRAWER_BUTTON_GONE = "Botão da gaveta removido. Para trazer de volta: Configurações"
+
 /** The drawer opening and closing: quick, with a hint of bounce. */
 private val DrawerSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.0005f)
 
@@ -411,7 +414,9 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
     val actions = remember {
         object : HomeActions {
-            override fun openApp(app: AppInfo, bounds: AndroidRect?) = launch(app, bounds)
+            override fun openApp(app: AppInfo, bounds: AndroidRect?) {
+                if (app.isDrawerButton) openDrawer() else launch(app, bounds)
+            }
 
             override fun appMenu(app: AppInfo?, slot: Slot) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -558,7 +563,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
         when (payload) {
             is DragPayload.App -> buildList {
                 if (payload.from !is Slot.Drawer) add(DropZone.Remove)
-                if (!vm.apps.isSystemApp(payload.app)) add(DropZone.Uninstall)
+                if (!payload.app.isDrawerButton && !vm.apps.isSystemApp(payload.app)) add(DropZone.Uninstall)
             }
             else -> listOf(DropZone.Remove)
         }
@@ -581,8 +586,12 @@ fun LauncherRoot(vm: LauncherViewModel) {
             is DragPayload.App -> when (target) {
                 is DragTarget.App -> if (vm.moveApp(payload.app.key, payload.from, target.drop)) vm.layout else null
                 is DragTarget.Zone -> {
-                    if (target.zone == DropZone.Uninstall) SystemActions.uninstall(context, payload.app.packageName)
-                    else vm.place(payload.from, null)
+                    if (target.zone == DropZone.Uninstall) {
+                        SystemActions.uninstall(context, payload.app.packageName)
+                    } else {
+                        vm.place(payload.from, null)
+                        if (payload.app.isDrawerButton) toast(DRAWER_BUTTON_GONE)
+                    }
                     null
                 }
                 is DragTarget.Block -> null
@@ -764,6 +773,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 SheetRow(if (app != null) "Remover daqui" else "Tirar este espaço", { close(it) }) {
                                     menu = null
                                     if (app == null && slot is Slot.Grid) vm.removeGridSlot(slot) else vm.place(slot, null)
+                                    if (app?.isDrawerButton == true) toast(DRAWER_BUTTON_GONE)
                                 }
                             }
                             if (slot is Slot.Grid) {
@@ -780,7 +790,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             }
                         }
                     }
-                    if (app != null) {
+                    if (app != null && !app.isDrawerButton) {
                         SheetRow("Informações do app", { info(it) }) {
                             menu = null
                             vm.apps.openDetails(app)
@@ -872,6 +882,8 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 sheet = null
                                 SystemActions.openUrl(context, SystemActions.RELEASES_URL)
                             },
+                            drawerButton = home.layout.hasDrawerButton,
+                            onDrawerButton = { vm.setDrawerButton(!home.layout.hasDrawerButton) },
                         )
 
                         Sheet.Music -> MusicContent(

@@ -65,6 +65,45 @@ class HomeLayoutTest {
     }
 
     @Test
+    fun theDrawerButtonEndsTheDock() {
+        assertEquals(listOf("x/.X", null, "z/.Z", DRAWER_KEY), layout.dock)
+        assertTrue(layout.hasDrawerButton)
+    }
+
+    @Test
+    fun layoutsOfVersion2GetTheDrawerButtonAfterTheDock() {
+        val v2 = JSONObject(layout.withDrawerButton(false).toJson())
+            .put("version", 2)
+            .put("dock", JSONArray(listOf("x/.X", "", "z/.Z")))
+            .toString()
+        assertEquals(listOf("x/.X", null, "z/.Z", DRAWER_KEY), HomeLayout.fromJson(v2)!!.dock)
+        // from version 3 on, a layout without the button stays without it
+        val hidden = layout.withDrawerButton(false)
+        assertFalse(HomeLayout.fromJson(hidden.toJson())!!.hasDrawerButton)
+    }
+
+    @Test
+    fun theDrawerButtonMovesHidesAndComesBack() {
+        // hidden, its place gets empty; shown again, it takes the last free place of the dock
+        val hidden = layout.withDrawerButton(false)
+        assertEquals(listOf("x/.X", null, "z/.Z", null), hidden.dock)
+        assertFalse(hidden.hasDrawerButton)
+        assertEquals(layout, hidden.withDrawerButton(true))
+        // carried into the grid of the second page, like an app
+        val page = layout.pages[1].blocks[0] as AppGrid
+        val moved = layout.withAppMoved(DRAWER_KEY, Slot.Dock(3), AppDrop.Cell(page.id, 1))!!.layout
+        assertEquals(listOf("p1/.P", DRAWER_KEY, "p2/.P"), (moved.block(page.id) as AppGrid).apps)
+        assertEquals(listOf("x/.X", null, "z/.Z", null), moved.dock)
+        // hidden from there, the grid closes the gap
+        val gone = moved.withDrawerButton(false)
+        assertEquals(listOf("p1/.P", "p2/.P"), (gone.block(page.id) as AppGrid).apps)
+        // with a full dock it comes back after the last app
+        val full = gone.copy(dock = listOf("x/.X", "y/.Y", "z/.Z", "w/.W"))
+        val back = full.withDrawerButton(true)
+        assertEquals(listOf("q1/.Q", DRAWER_KEY), (back.pages[2].blocks[0] as AppGrid).apps)
+    }
+
+    @Test
     fun brokenJsonGivesNothing() {
         assertNull(HomeLayout.fromJson("{not json"))
     }
