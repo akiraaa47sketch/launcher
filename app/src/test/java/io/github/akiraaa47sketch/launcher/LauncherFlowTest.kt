@@ -14,6 +14,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.geometry.Offset
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -33,7 +34,10 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-420dpi")
 class LauncherFlowTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val fresh = FreshStart()
+
+    @get:Rule(order = 1)
     val compose = createAndroidComposeRule<MainActivity>()
 
     private fun openHomeMenu() {
@@ -58,6 +62,16 @@ class LauncherFlowTest {
         }
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/flow_appearance.png")
+        // the animations, further down
+        val vm = compose.activity.viewModels()
+        // (the chips scroll sideways: the sheet is scrolled to the row under them)
+        compose.onNodeWithText("Zoom ao voltar").performScrollTo()
+        compose.onNodeWithText("Cartas").performClick()
+        compose.onNodeWithText("Zoom ao voltar").performClick()
+        compose.waitForIdle()
+        assertEquals(PageEffect.Cards, vm.settings.value.pageEffect)
+        assertEquals(false, vm.settings.value.zoomOnReturn)
+        compose.onRoot().captureRoboImage("screenshots/flow_animations.png")
     }
 
     @Test

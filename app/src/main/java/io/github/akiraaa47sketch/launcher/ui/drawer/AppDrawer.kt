@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -25,6 +25,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import io.github.akiraaa47sketch.launcher.ui.drag.AppDragSource
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -70,6 +75,9 @@ private val Marks = Regex("\\p{Mn}+")
 
 private fun normalize(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Marks, "").lowercase()
 
+/** The size of the app tiles of the drawer (their icons are made ahead of time at 0.8 of it). */
+fun drawerTileSize(columns: Int, iconScale: Float): Dp = 60.dp * iconScale * (if (columns > 4) 0.86f else 1f)
+
 /** All apps, in a glass sheet with search. In pick mode a tap picks the app instead. */
 @Composable
 fun AppDrawer(
@@ -84,28 +92,72 @@ fun AppDrawer(
     columns: Int = 4,
     iconScale: Float = 1f,
     showLabels: Boolean = true,
+    gridState: LazyGridState = rememberLazyGridState(),
+    /** How open the drawer is (0..1), read while drawing: the icons come in row by row. */
+    progress: () -> Float = { 1f },
+    /** The drawer follows the finger down by [Float] px... */
+    onDragBy: ((Float) -> Unit)? = null,
+    /** ...and then settles, open or closed, from the speed of the finger (px/s). */
+    onDragEnd: ((Float) -> Unit)? = null,
+    /** Long press and move: the app is carried out of the drawer (see [AppDragSource]). */
+    dragSource: AppDragSource? = null,
+    /** Hidden, the drawer forgets the search and goes back to the top. */
+    visible: Boolean = true,
 ) {
     val theme = LocalTheme.current
     var query by remember { mutableStateOf("") }
-    val filtered = remember(apps, labels, query) {
+    LaunchedEffect(visible) {
+        if (!visible) {
+            query = ""
+            gridState.scrollToItem(0)
+        }
+    }
+    // the names, without accents and in lower case, worked out once
+    val searchable = remember(apps, labels) {
+        apps.map { it to normalize(labels[it.key] ?: it.label) }
+    }
+    val filtered = remember(searchable, query) {
         val q = normalize(query.trim())
         if (q.isEmpty()) apps
-        else apps.filter { normalize(labels[it.key] ?: it.label).contains(q) }
-            .sortedBy { if (normalize(labels[it.key] ?: it.label).startsWith(q)) 0 else 1 }
+        else searchable.filter { (_, name) -> name.contains(q) }
+            .sortedBy { (_, name) -> if (name.startsWith(q)) 0 else 1 }
+            .map { it.first }
     }
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
     val close by rememberUpdatedState(onClose)
-    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val dragBy by rememberUpdatedState(onDragBy)
+    val dragEnd by rememberUpdatedState(onDragEnd)
+    // without a host that moves the drawer, it moves by itself
+    var ownOffset by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
     val closeDistance = with(density) { 140.dp.toPx() }
+    var pulled by remember { mutableFloatStateOf(0f) }
+
+    fun pull(dy: Float) {
+        pulled = (pulled + dy).coerceAtLeast(0f)
+        val host = dragBy
+        if (host != null) host(dy) else ownOffset = pulled
+    }
+
+    fun letGo(velocity: Float) {
+        val host = dragEnd
+        if (host != null) {
+            host(velocity)
+        } else if (pulled > closeDistance || velocity > 2500f) {
+            close()
+        } else {
+            scope.launch { animate(ownOffset, 0f) { v, _ -> ownOffset = v } }
+        }
+        pulled = 0f
+    }
 
     val connection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (dragOffset > 0f && available.y < 0f) {
-                    val used = max(available.y, -dragOffset)
-                    dragOffset += used
+                if (pulled > 0f && available.y < 0f) {
+                    val used = max(available.y, -pulled)
+                    pull(used)
                     return Offset(0f, used)
                 }
                 return Offset.Zero
@@ -113,19 +165,15 @@ fun AppDrawer(
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                    dragOffset += available.y
+                    pull(available.y)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffset <= 0f) return Velocity.Zero
-                if (dragOffset > closeDistance || available.y > 2500f) {
-                    close()
-                } else {
-                    animate(dragOffset, 0f) { value, _ -> dragOffset = value }
-                }
+                if (pulled <= 0f) return Velocity.Zero
+                letGo(available.y)
                 return available
             }
         }
@@ -134,7 +182,7 @@ fun AppDrawer(
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { translationY = dragOffset }
+            .graphicsLayer { translationY = ownOffset }
             .nestedScroll(connection),
     ) {
         GlassBox(
@@ -152,17 +200,15 @@ fun AppDrawer(
                 Modifier
                     .fillMaxWidth()
                     .pointerInput(Unit) {
+                        val tracker = VelocityTracker()
                         detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (dragOffset > closeDistance / 2) {
-                                    close()
-                                } else {
-                                    scope.launch { animate(dragOffset, 0f) { v, _ -> dragOffset = v } }
-                                }
-                            },
+                            onDragStart = { tracker.resetTracking() },
+                            onDragEnd = { letGo(tracker.calculateVelocity().y) },
+                            onDragCancel = { letGo(0f) },
                             onVerticalDrag = { change, amount ->
                                 change.consume()
-                                dragOffset = (dragOffset + amount).coerceAtLeast(0f)
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                pull(amount)
                             },
                         )
                     },
@@ -196,7 +242,7 @@ fun AppDrawer(
                 )
                 Spacer(Modifier.height(10.dp))
             }
-            val gridState = rememberLazyGridState()
+            val rise = with(density) { 36.dp.toPx() }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
@@ -206,18 +252,33 @@ fun AppDrawer(
                     .imePadding(),
                 contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = bottomInset + 24.dp),
             ) {
-                items(filtered, key = { it.key }) { app ->
+                itemsIndexed(filtered, key = { _, app -> app.key }, contentType = { _, _ -> "app" }) { index, app ->
                     AppTile(
                         app = app,
                         label = labels[app.key] ?: app.label,
-                        tileSize = 60.dp * iconScale * (if (columns > 4) 0.86f else 1f),
+                        tileSize = drawerTileSize(columns, iconScale),
                         labelSize = 12.dp.textSize(),
                         labelBaseline = 15.dp,
                         labelHeight = if (showLabels) 30.dp else 8.dp,
                         showLabel = showLabels,
                         onClick = { bounds -> onApp(app, bounds) },
                         onLongClick = { onAppLongPress(app) },
-                        modifier = Modifier.padding(top = 6.dp),
+                        dragSource = dragSource,
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .graphicsLayer {
+                                // row by row while the drawer opens: the first rows on screen first
+                                val row = (index / columns - gridState.firstVisibleItemIndex / columns).coerceIn(0, 8)
+                                val t = ((progress() - 0.12f - row * 0.06f) / 0.5f).coerceIn(0f, 1f)
+                                if (t < 1f) {
+                                    val eased = 1f - (1f - t) * (1f - t)
+                                    alpha = eased
+                                    translationY = (1f - eased) * rise
+                                    scaleX = 0.92f + 0.08f * eased
+                                    scaleY = scaleX
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                                }
+                            },
                     )
                 }
             }

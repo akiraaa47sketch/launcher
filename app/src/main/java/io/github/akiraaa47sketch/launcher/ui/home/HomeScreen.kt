@@ -1,9 +1,45 @@
 package io.github.akiraaa47sketch.launcher.ui.home
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.TransformOrigin
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassPositions
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalHapticFeedback
+import io.github.akiraaa47sketch.launcher.data.DOCK_COUNT
+import io.github.akiraaa47sketch.launcher.data.PageEffect
+import io.github.akiraaa47sketch.launcher.ui.drag.AppDragSource
+import io.github.akiraaa47sketch.launcher.ui.drag.DragController
+import io.github.akiraaa47sketch.launcher.ui.drag.DragPayload
+import io.github.akiraaa47sketch.launcher.ui.drag.DragStart
+import io.github.akiraaa47sketch.launcher.ui.drag.SpotInfo
+import io.github.akiraaa47sketch.launcher.ui.drag.dragSpot
+import io.github.akiraaa47sketch.launcher.ui.drag.longPressFirst
+import io.github.akiraaa47sketch.launcher.ui.drag.tapHoldDrag
+import kotlin.math.abs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -47,9 +83,7 @@ import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellati
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.verticalDrag
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Layout
@@ -71,7 +105,6 @@ import io.github.akiraaa47sketch.launcher.data.Block
 import io.github.akiraaa47sketch.launcher.data.CalendarState
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
-import io.github.akiraaa47sketch.launcher.data.MAX_ROW_ITEMS
 import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.data.Slot
 import io.github.akiraaa47sketch.launcher.data.Weather
@@ -100,7 +133,6 @@ import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
 import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import kotlin.math.roundToInt
-import kotlin.math.ceil
 import kotlin.math.min
 import android.graphics.Rect as AndroidRect
 
@@ -135,6 +167,15 @@ interface HomeActions {
     fun appMenu(app: AppInfo?, slot: Slot) {}
     fun emptySlot(slot: Slot) {}
     fun openDrawer() {}
+
+    /** A swipe up pulls the drawer: [distance] px so far. */
+    fun drawerPull(distance: Float) {}
+
+    /** ...and lets it go at [velocity] px/s (negative: up). */
+    fun drawerRelease(distance: Float, velocity: Float) {
+        if (velocity < -300f || distance > 150f) openDrawer()
+    }
+
     fun openSearch() {}
     fun openVoice() {}
     fun openLens() {}
@@ -191,6 +232,9 @@ private const val LABEL_AREA = 24f
 private const val ROW_PITCH = 110f
 private const val DOCK_HEIGHT = 90f
 
+/** How much smaller the pages get while something is carried. */
+private const val SPRING_LOAD_SHRINK = 0.12f
+
 /** x of the center of dock place [i] (reference dp, from the screen's left). */
 private fun columnCenter(i: Int) = GRID_MARGIN + (i + 0.5f) * (REF_WIDTH - 2 * GRID_MARGIN) / 4f
 
@@ -209,8 +253,25 @@ fun HomeScreen(
     hosted: HostedContent = { _, m -> Box(m) },
     /** Gets the height the pages have for blocks, in reference dp. */
     onCapacity: (Float) -> Unit = {},
+    /** Carries apps and widgets around (none in the previews of the tests). */
+    drag: DragController? = null,
+    /** How pages look while they slide. */
+    pageEffect: PageEffect = PageEffect.Slide,
 ) {
     val density = LocalDensity.current
+    // carrying something: the pages shrink a little, leaving room above them for "Remover"
+    val carrying = drag?.session != null
+    val springLoad = remember { Animatable(0f) }
+    LaunchedEffect(carrying) {
+        springLoad.animateTo(if (carrying) 1f else 0f, spring(dampingRatio = 0.82f, stiffness = 420f))
+    }
+    LaunchedEffect(springLoad) {
+        snapshotFlow { springLoad.value }.collect {
+            GlassPositions.refresh()
+            withFrameNanos { }
+            GlassPositions.refresh()
+        }
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val ux = maxWidth.value / REF_WIDTH
         val uy = min(ux, (maxHeight - topInset - bottomInset).value / REF_CONTENT_HEIGHT)
@@ -232,14 +293,23 @@ fun HomeScreen(
                     .pointerInput(editing) {
                         if (editing) return@pointerInput
                         var total = 0f
+                        val tracker = VelocityTracker()
                         detectVerticalDragGestures(
-                            onDragStart = { total = 0f },
-                            onDragEnd = {
-                                val threshold = 56.dp.toPx()
-                                if (total < -threshold) currentActions.openDrawer()
-                                else if (total > threshold) currentActions.swipeDown()
+                            onDragStart = {
+                                total = 0f
+                                tracker.resetTracking()
                             },
-                            onVerticalDrag = { _, amount -> total += amount },
+                            onDragEnd = {
+                                val velocity = tracker.calculateVelocity().y
+                                if (total < 0f) currentActions.drawerRelease(-total, velocity)
+                                else if (total > 56.dp.toPx()) currentActions.swipeDown()
+                            },
+                            onDragCancel = { if (total < 0f) currentActions.drawerRelease(-total, 0f) },
+                            onVerticalDrag = { change, amount ->
+                                total += amount
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                currentActions.drawerPull((-total).coerceAtLeast(0f))
+                            },
                         )
                     },
             ) {
@@ -251,21 +321,35 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .onSizeChanged { size ->
                             onCapacity((with(density) { size.height.toDp() } - topGap).value / uy)
+                        }
+                        .graphicsLayer {
+                            val shrink = 1f - SPRING_LOAD_SHRINK * springLoad.value
+                            scaleX = shrink
+                            scaleY = shrink
+                            transformOrigin = TransformOrigin(0.5f, 1f)
                         },
                     beyondViewportPageCount = 1,
                     key = { it },
                 ) { page ->
                     val blocks = model.layout.pages.getOrNull(page)?.blocks.orEmpty()
-                    Column(Modifier.fillMaxSize()) {
-                        Spacer(Modifier.height(topGap))
+                    ReflowColumn(
+                        Modifier
+                            .fillMaxSize()
+                            .pageEffect(pageEffect, pagerState, page)
+                            .dragSpot(drag, SpotInfo.Page(page)),
+                    ) {
+                        Spacer(Modifier.layoutId("top").height(topGap))
                         blocks.forEach { block ->
-                            Spacer(Modifier.height(metrics.y(block.gap)))
-                            when (block) {
-                                is WidgetRow -> WidgetRowView(block, page, model.layout, data, actions, edit, editActions, hosted)
-                                is AppGrid -> AppGridView(block, page, model, settings, actions, edit, editActions)
+                            key(block.id) {
+                                Box(Modifier.layoutId(block.id).padding(top = metrics.y(block.gap))) {
+                                    when (block) {
+                                        is WidgetRow -> WidgetRowView(block, page, model.layout, data, actions, edit, editActions, hosted, drag)
+                                        is AppGrid -> AppGridView(block, page, model, settings, actions, edit, editActions, drag)
+                                    }
+                                }
                             }
                         }
-                        if (editing && blocks.isEmpty()) EmptyPageHint()
+                        if (editing && blocks.isEmpty()) Box(Modifier.layoutId("hint")) { EmptyPageHint() }
                     }
                 }
                 PageDots(
@@ -276,10 +360,7 @@ fun HomeScreen(
                         .height(metrics.y(14f)),
                 )
                 Spacer(Modifier.height(metrics.y(20.4f)))
-                when {
-                    edit != null -> EditBar(edit, model.layout, pagerState.currentPage, editActions)
-                    settings.showDock -> Dock(model, settings, actions)
-                }
+                BottomBar(edit, model, settings, pagerState.currentPage, actions, editActions, drag)
                 Spacer(Modifier.height(max(bottomInset, 8.dp) + metrics.y(0.5f)))
             }
         }
@@ -314,9 +395,13 @@ private fun WidgetRowView(
     edit: EditState?,
     editActions: EditActions,
     hosted: HostedContent,
+    drag: DragController?,
 ) {
     val m = LocalMetrics.current
     val density = LocalDensity.current
+    val theme = LocalTheme.current
+    val haptics = LocalHapticFeedback.current
+    val carried = drag?.session?.hiddenItem
     val selectedRow = edit?.block == row.id
     // the height and widths being dragged, until the finger is lifted
     var dragHeight by remember(row.id) { mutableStateOf<Float?>(null) }
@@ -334,6 +419,7 @@ private fun WidgetRowView(
     var rowSize by remember { mutableStateOf(IntSize.Zero) }
     Box(
         Modifier
+            .dragSpot(drag, SpotInfo.Block(page, row.id))
             .padding(start = m.x(row.padStart), end = m.x(row.padEnd))
             .fillMaxWidth()
             .height(m.y(height))
@@ -342,22 +428,38 @@ private fun WidgetRowView(
         Row(Modifier.fillMaxSize()) {
             row.items.forEachIndexed { i, item ->
                 if (i > 0) Spacer(Modifier.width(m.x(row.spacing)))
-                val itemModifier = Modifier
-                    .weight(weights[i].coerceAtLeast(1f))
-                    .fillMaxHeight()
-                Box(itemModifier) {
-                    WidgetView(item, data, actions, editing = edit != null, row = row, hosted = hosted)
-                    if (edit != null) {
-                        EditOverlay(
-                            selected = edit.item == item.id,
-                            dimmed = edit.block != null && edit.block != row.id,
-                            onSelect = { editActions.select(row.id, item.id) },
-                        )
+                key(item.id) {
+                    val hidden = item.id == carried
+                    val snapshot = remember(drag, item.id) { drag?.snapshot(item.id) }
+                    val startDrag: ((DragStart) -> Unit)? = drag?.let { d ->
+                        { start -> d.start(DragPayload.Widget(item.id, row.id), start) }
+                    }
+                    Box(
+                        Modifier
+                            .weight(weights[i].coerceAtLeast(1f))
+                            .fillMaxHeight()
+                            .dragSpot(drag, SpotInfo.Item(item.id))
+                            .then(if (hidden) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier)
+                            .carriable(hidden, snapshot, theme.lavender),
+                    ) {
+                        WidgetView(item, data, actions, editing = edit != null, row = row, hosted = hosted, onDragStart = startDrag)
+                        if (edit != null && !hidden) {
+                            EditOverlay(
+                                selected = edit.item == item.id,
+                                dimmed = edit.block != null && edit.block != row.id,
+                                onSelect = { editActions.select(row.id, item.id) },
+                                onLongPress = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    editActions.select(row.id, item.id)
+                                },
+                                onDragStart = startDrag,
+                            )
+                        }
                     }
                 }
             }
         }
-        if (selectedRow) {
+        if (selectedRow && carried == null) {
             val currentRow by rememberUpdatedState(row)
             // what the row was when the finger went down
             val start = remember { floatArrayOf(0f) }
@@ -447,13 +549,11 @@ private fun WidgetView(
     editing: Boolean,
     row: WidgetRow,
     hosted: HostedContent,
+    onDragStart: ((DragStart) -> Unit)? = null,
 ) {
     val kind = (item as? WidgetItem.BuiltIn)?.kind
     val fill = Modifier.fillMaxSize()
-    val currentActions by rememberUpdatedState(actions)
-    val frame = fill.pointerInput(row.id, item.id) {
-        detectLongPressFirst { currentActions.widgetLongPress(row.id, item.id) }
-    }
+    val frame = fill.longPressFirst(onLongPress = { actions.widgetLongPress(row.id, item.id) }, onDragStart = onDragStart)
     WidgetFrame(kind, frame) {
         when (item) {
             is WidgetItem.Hosted -> hosted(item, fill)
@@ -497,89 +597,117 @@ private fun AppGridView(
     actions: HomeActions,
     edit: EditState?,
     editActions: EditActions,
+    drag: DragController?,
 ) {
     val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    val haptics = LocalHapticFeedback.current
     val columns = settings.columns
     val tile = m.s(TILE * settings.iconScale)
     val labelArea = if (settings.showLabels) LABEL_AREA else 6f
-    val rows = ceil(grid.apps.size / columns.toFloat()).toInt()
-    Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth()) {
-            for (r in 0 until rows) {
-                if (r > 0) Spacer(Modifier.height(m.y(ROW_PITCH - TILE - LABEL_AREA)))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = m.x(GRID_MARGIN)),
-                ) {
-                    for (c in 0 until columns) {
-                        val index = r * columns + c
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                            if (index < grid.apps.size) {
-                                val key = grid.apps[index]
-                                val app = model.app(key)
-                                val slot = Slot.Grid(page, grid.id, index, grid.fixed)
-                                if (app != null || grid.fixed || key == null) {
-                                    AppTile(
-                                        app = app,
-                                        label = app?.let(model::label),
-                                        tileSize = tile,
-                                        labelSize = m.s(11.3f).textSize(),
-                                        labelBaseline = m.y(13.8f),
-                                        labelHeight = m.y(labelArea),
-                                        showLabel = settings.showLabels,
-                                        onClick = { bounds ->
-                                            if (app != null) actions.openApp(app, bounds) else actions.emptySlot(slot)
-                                        },
-                                        onLongClick = { actions.appMenu(app, slot) },
-                                    )
-                                }
-                            }
+    val session = drag?.session
+    val hiddenIndex = (session?.hiddenApp as? Slot.Grid)?.takeIf { it.block == grid.id }?.index ?: -1
+    val carried = session?.hiddenBlock == grid.id
+    val geometry = remember { GridGeometry() }
+    val snapshot = remember(drag, grid.id) { drag?.snapshot(grid.id) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .dragSpot(drag, SpotInfo.Block(page, grid.id))
+            .then(if (carried) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier)
+            .carriable(carried, snapshot, theme.lavender),
+    ) {
+        ReflowGrid(
+            columns = columns,
+            rowGap = m.y(ROW_PITCH - TILE - LABEL_AREA),
+            padding = m.x(GRID_MARGIN),
+            geometry = geometry,
+            modifier = Modifier
+                .fillMaxWidth()
+                .dragSpot(drag, SpotInfo.Grid(page, grid.id, geometry)),
+        ) {
+            val seen = HashMap<String, Int>()
+            grid.apps.forEachIndexed { index, key ->
+                val app = model.app(key)
+                // the same app twice is told apart by how many times it came before
+                val id: Any = if (key == null) "empty:$index" else "$key#${seen.merge(key, 1) { a, b -> a + b }}"
+                key(id) {
+                    val slot = Slot.Grid(page, grid.id, index, grid.fixed)
+                    val hidden = index == hiddenIndex
+                    Box(
+                        Modifier
+                            .layoutId(id)
+                            .then(if (hidden) Modifier.drawWithContent { } else Modifier),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        if (app != null || grid.fixed || key == null) {
+                            AppTile(
+                                app = app,
+                                label = app?.let(model::label),
+                                tileSize = tile,
+                                labelSize = m.s(11.3f).textSize(),
+                                labelBaseline = m.y(13.8f),
+                                labelHeight = m.y(labelArea),
+                                showLabel = settings.showLabels,
+                                onClick = { bounds ->
+                                    if (app != null) actions.openApp(app, bounds) else actions.emptySlot(slot)
+                                },
+                                onLongClick = { actions.appMenu(app, slot) },
+                                dragSource = drag?.let { d -> AppDragSource { a, start -> d.start(DragPayload.App(a, slot), start) } },
+                                tileModifier = if (hidden) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier,
+                            )
                         }
                     }
                 }
             }
         }
-        if (edit != null) {
+        if (edit != null && !carried) {
             EditOverlay(
                 selected = edit.block == grid.id,
                 dimmed = edit.block != null && edit.block != grid.id,
                 onSelect = { editActions.select(grid.id, null) },
+                onLongPress = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    editActions.select(grid.id, null)
+                },
+                onDragStart = drag?.let { d -> { start -> d.start(DragPayload.Block(grid.id), start) } },
                 modifier = Modifier.padding(horizontal = m.x(GRID_MARGIN)),
             )
         }
     }
 }
 
-// --------------------------------------------------------------- edit mode
-
 /**
- * A long press that wins over the buttons inside a widget: it sees the touches
- * before them (initial pass) and, once it fires, takes the rest of the gesture,
- * so the widget doesn't also get a click. Moving the finger (to change pages)
- * cancels it.
+ * What can be carried: draws itself into [snapshot] (the ghost shows that
+ * picture while it is carried) and, while carried ([hidden]), only an outline
+ * of where it will land.
  */
-private suspend fun PointerInputScope.detectLongPressFirst(onLongPress: () -> Unit) {
-    val slop = viewConfiguration.touchSlop
-    val timeout = viewConfiguration.longPressTimeoutMillis
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        val ended = withTimeoutOrNull(timeout) {
-            while (true) {
-                val change = awaitPointerEvent(PointerEventPass.Initial).changes
-                    .firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed || (change.position - down.position).getDistance() > slop) break
+private fun Modifier.carriable(hidden: Boolean, snapshot: GraphicsLayer?, color: androidx.compose.ui.graphics.Color): Modifier =
+    drawWithContent {
+        when {
+            hidden -> {
+                drawRoundRect(
+                    color = color.copy(alpha = 0.10f),
+                    cornerRadius = CornerRadius(22.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = color.copy(alpha = 0.55f),
+                    cornerRadius = CornerRadius(22.dp.toPx()),
+                    style = Stroke(
+                        width = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 7.dp.toPx())),
+                    ),
+                )
             }
-        }
-        if (ended == null) {
-            onLongPress()
-            do {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                event.changes.forEach { it.consume() }
-            } while (event.changes.any { it.pressed })
+            snapshot != null && drawContext.canvas.nativeCanvas.isHardwareAccelerated -> {
+                snapshot.record { this@drawWithContent.drawContent() }
+                drawLayer(snapshot)
+            }
+            else -> drawContent()
         }
     }
-}
+
+// --------------------------------------------------------------- edit mode
 
 /** Outline of a block while editing; takes the taps so the widget isn't used. */
 @Composable
@@ -588,6 +716,9 @@ private fun androidx.compose.foundation.layout.BoxScope.EditOverlay(
     dimmed: Boolean,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: () -> Unit = onSelect,
+    /** Long press and move: the block (or widget) is carried away. */
+    onDragStart: ((DragStart) -> Unit)? = null,
 ) {
     val theme = LocalTheme.current
     val color by animateColorAsState(
@@ -601,7 +732,7 @@ private fun androidx.compose.foundation.layout.BoxScope.EditOverlay(
     Canvas(
         modifier
             .matchParentSize()
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { onSelect() }) { onSelect() } },
+            .tapHoldDrag(onTap = onSelect, onLongPress = onLongPress, onDragStart = onDragStart),
     ) {
         outline(color, selected)
     }
@@ -860,9 +991,14 @@ private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
                     if (i == current) theme.textPrimary else theme.textPrimary.copy(alpha = 0.2f),
                     label = "dot",
                 )
+                val width by animateDpAsState(
+                    if (i == current) m.s(7.2f) * 2f else m.s(7.2f),
+                    spring(dampingRatio = 0.7f, stiffness = 500f),
+                    label = "dotWidth",
+                )
                 Box(
                     Modifier
-                        .size(m.s(7.2f))
+                        .size(width, m.s(7.2f))
                         .clip(CircleShape)
                         .background(color),
                 )
@@ -872,40 +1008,104 @@ private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActions) {
+private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActions, drag: DragController?) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
+    val density = LocalDensity.current
     val dockStart = 14.7f
+    val centers = remember(m) { (0..3).map { with(density) { m.x(columnCenter(it) - dockStart).toPx() } } }
+    val hiddenIndex = (drag?.session?.hiddenApp as? Slot.Dock)?.index ?: -1
     GlassBox(
         modifier = Modifier
             .padding(start = m.x(dockStart), end = m.x(15f))
             .fillMaxWidth()
-            .height(m.y(DOCK_HEIGHT)),
+            .height(m.y(DOCK_HEIGHT))
+            .dragSpot(drag, SpotInfo.Dock(centers)),
         shape = GlassShape(m.s(30f)),
         style = GlassStyle.Dock,
-        contentAlignment = Alignment.CenterStart,
     ) {
         val tile = m.s(58f * settings.iconScale.coerceAtMost(1.1f))
-        for (i in 0..3) {
-            val center = m.x(columnCenter(i) - dockStart)
-            Box(Modifier.offset(x = center - tile / 2)) {
-                if (i < 3) {
-                    val app = model.app(model.layout.dock.getOrNull(i))
+        ReflowAt(centers, Modifier.fillMaxSize()) {
+            val seen = HashMap<String, Int>()
+            for (i in 0 until DOCK_COUNT) {
+                val key = model.layout.dock.getOrNull(i)
+                val id: Any = if (key == null) "empty:$i" else "$key#${seen.merge(key, 1) { a, b -> a + b }}"
+                key(id) {
+                    val app = model.app(key)
                     val slot = Slot.Dock(i)
-                    AppTile(
-                        app = app, label = null, tileSize = tile,
-                        labelSize = m.s(12f).textSize(), labelBaseline = 0.dp, labelHeight = 0.dp,
-                        onClick = { bounds -> if (app != null) actions.openApp(app, bounds) else actions.emptySlot(slot) },
-                        onLongClick = { actions.appMenu(app, slot) },
-                        showLabel = false,
-                        iconScale = 0.94f,
-                    )
-                } else {
-                    GlassTile(size = tile, onClick = actions::openDrawer) {
-                        Glyph(Modifier.size(tile * 0.6f)) { dots(theme.lavender.copy(alpha = 0.92f)) }
+                    val hidden = i == hiddenIndex
+                    Box(
+                        Modifier
+                            .layoutId(id)
+                            .then(if (hidden) Modifier.drawWithContent { } else Modifier),
+                    ) {
+                        AppTile(
+                            app = app, label = null, tileSize = tile,
+                            labelSize = m.s(12f).textSize(), labelBaseline = 0.dp, labelHeight = 0.dp,
+                            onClick = { bounds -> if (app != null) actions.openApp(app, bounds) else actions.emptySlot(slot) },
+                            onLongClick = { actions.appMenu(app, slot) },
+                            showLabel = false,
+                            iconScale = 0.94f,
+                            dragSource = drag?.let { d -> AppDragSource { a, start -> d.start(DragPayload.App(a, slot), start) } },
+                            tileModifier = if (hidden) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier,
+                        )
                     }
                 }
+            }
+            GlassTile(size = tile, modifier = Modifier.layoutId("drawer"), onClick = actions::openDrawer) {
+                Glyph(Modifier.size(tile * 0.6f)) { dots(theme.lavender.copy(alpha = 0.92f)) }
             }
         }
     }
 }
+
+/** The dock, or the bar of edit mode in its place: one slides away as the other comes. */
+@Composable
+private fun BottomBar(
+    edit: EditState?,
+    model: HomeModel,
+    settings: LauncherSettings,
+    currentPage: Int,
+    actions: HomeActions,
+    editActions: EditActions,
+    drag: DragController?,
+) {
+    // what was being edited, still shown while the bar slides away
+    val lastEdit = remember { arrayOfNulls<EditState>(1) }
+    if (edit != null) lastEdit[0] = edit
+    AnimatedContent(
+        targetState = edit != null,
+        transitionSpec = {
+            (slideInVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) { it / 2 } + fadeIn(tween(200))) togetherWith
+                (slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(140))) using SizeTransform(clip = false)
+        },
+        label = "bottomBar",
+    ) { editing ->
+        val shown = lastEdit[0]
+        when {
+            editing && shown != null -> EditBar(shown, model.layout, currentPage, editActions)
+            !editing && settings.showDock -> Dock(model, settings, actions, drag)
+        }
+    }
+}
+
+/** How a page looks while it slides: [PageEffect.Slide] leaves it as it is. */
+private fun Modifier.pageEffect(effect: PageEffect, state: PagerState, page: Int): Modifier =
+    if (effect == PageEffect.Slide) this else graphicsLayer {
+        val f = state.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
+        when (effect) {
+            PageEffect.Depth -> {
+                val scale = 1f - 0.16f * abs(f)
+                scaleX = scale
+                scaleY = scale
+            }
+            PageEffect.Cards -> {
+                cameraDistance = 12f * density
+                rotationY = 28f * f
+                val scale = 1f - 0.08f * abs(f)
+                scaleX = scale
+                scaleY = scale
+            }
+            PageEffect.Slide -> Unit
+        }
+    }

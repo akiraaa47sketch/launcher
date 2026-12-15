@@ -83,7 +83,43 @@ sealed interface WidgetItem {
 sealed interface Block {
     val id: Long
     val gap: Float
+
+    fun withGap(gap: Float): Block
 }
+
+/** Where a dragged app can be dropped. */
+@Immutable
+sealed interface AppDrop {
+    /** Place [index] of the grid [block]: the app ends there, the others make room. */
+    data class Cell(val block: Long, val index: Int) : AppDrop
+
+    data class Dock(val index: Int) : AppDrop
+
+    /** A new grid of apps at the end of [page] (a new page when it doesn't exist yet). */
+    data class NewGrid(val page: Int) : AppDrop
+}
+
+/** Where a dragged widget (or a whole block) can be dropped. */
+@Immutable
+sealed interface BlockDrop {
+    /** Next to the widgets of the row [row], at [index]. */
+    data class IntoRow(val row: Long, val index: Int) : BlockDrop
+
+    /** A row of its own on [page], above the block [before] (at the end when null). */
+    data class Between(val page: Int, val before: Long?) : BlockDrop
+}
+
+/** The layout after an app was moved, and the place it ended in. */
+data class AppMove(val layout: HomeLayout, val at: Slot)
+
+/** The layout after a widget was moved, and the row it ended in. */
+data class WidgetMove(val layout: HomeLayout, val row: Long)
+
+/**
+ * Whether a page still fits on the screen after a change: [page] of [after] compared
+ * with the same page of [before] (a page that was already too full may stay so).
+ */
+typealias PageFits = (before: HomeLayout, after: HomeLayout, page: Int) -> Boolean
 
 @Immutable
 data class WidgetRow(
@@ -99,6 +135,8 @@ data class WidgetRow(
         get() = items.maxOfOrNull { (it as? WidgetItem.BuiltIn)?.kind?.minHeight ?: 60f } ?: 8f
     val maxHeight: Float
         get() = items.minOfOrNull { (it as? WidgetItem.BuiltIn)?.kind?.maxHeight ?: 420f } ?: 420f
+
+    override fun withGap(gap: Float) = copy(gap = gap)
 }
 
 /**
@@ -111,7 +149,9 @@ data class AppGrid(
     override val gap: Float,
     val apps: List<String?>,
     val fixed: Boolean = false,
-) : Block
+) : Block {
+    override fun withGap(gap: Float) = copy(gap = gap)
+}
 
 @Immutable
 data class HomePage(val blocks: List<Block>)
@@ -348,6 +388,142 @@ data class HomeLayout(
 
     fun withNewPage(): HomeLayout = copy(pages = pages + HomePage(emptyList()))
 
+    // ------------------------------------------------------- drag and drop
+
+    /** The app at a place of the home screen (null for an empty place or the drawer). */
+    fun appAt(slot: Slot): String? = when (slot) {
+        Slot.Drawer -> null
+        is Slot.Dock -> dock.getOrNull(slot.index)
+        is Slot.Grid -> (block(slot.block) as? AppGrid)?.apps?.getOrNull(slot.index)
+    }
+
+    /** What is at [slot] replaced by [key], without closing any gap. */
+    private fun withSlotSet(slot: Slot, key: String?): HomeLayout = when (slot) {
+        Slot.Drawer -> this
+        is Slot.Dock -> copy(dock = dock.toMutableList().also { if (slot.index in it.indices) it[slot.index] = key })
+        is Slot.Grid -> mapBlock(slot.block) { block ->
+            if (block !is AppGrid || slot.index !in block.apps.indices) block
+            else block.copy(apps = block.apps.toMutableList().also { it[slot.index] = key })
+        }
+    }
+
+    /**
+     * Moves the app [key] from [from] (the drawer: a new copy) to [to]. A free place
+     * takes it; in places that keep their gaps (the dock, fixed grids) the apps
+     * between it and the nearest free place move one step; a grid that closes its
+     * gaps makes room. When there is no room, the app there swaps places with the
+     * moved one, unless it comes from the drawer: then null (it can't go there).
+     */
+    fun withAppMoved(key: String, from: Slot, to: AppDrop, fits: PageFits = { _, _, _ -> true }): AppMove? {
+        val source = if (from !is Slot.Drawer && appAt(from) == key) from else Slot.Drawer
+        val lifted = when (source) {
+            Slot.Drawer -> this
+            is Slot.Dock -> withSlotSet(source, null)
+            is Slot.Grid -> if ((block(source.block) as? AppGrid)?.fixed != false) withSlotSet(source, null)
+            else withoutGridSlot(source.block, source.index)
+        }
+
+        /** Where there is no room: the app at [target] goes where the moved one was. */
+        fun swap(target: Slot): AppMove? {
+            if (source == Slot.Drawer || target == source) return null
+            val occupant = appAt(target) ?: return null
+            return AppMove(withSlotSet(target, key).withSlotSet(source, occupant), target)
+        }
+
+        return when (to) {
+            is AppDrop.Dock -> {
+                val slots = placeAmong(lifted.dock, to.index, key)
+                if (slots != null) AppMove(lifted.copy(dock = slots), Slot.Dock(to.index)) else swap(Slot.Dock(to.index))
+            }
+            is AppDrop.Cell -> {
+                val grid = lifted.block(to.block) as? AppGrid ?: return null
+                val page = lifted.pageOf(grid.id)
+                if (grid.fixed) {
+                    val target = Slot.Grid(page, grid.id, to.index, true)
+                    val slots = placeAmong(grid.apps, to.index, key)
+                    if (slots != null) AppMove(lifted.mapBlock(grid.id) { grid.copy(apps = slots) }, target) else swap(target)
+                } else {
+                    val at = to.index.coerceIn(0, grid.apps.size)
+                    val moved = lifted.mapBlock(grid.id) { grid.copy(apps = grid.apps.toMutableList().apply { add(at, key) }) }
+                    if (fits(this, moved, page)) AppMove(moved, Slot.Grid(page, grid.id, at, false))
+                    else swap(Slot.Grid(page, grid.id, at, false))
+                }
+            }
+            is AppDrop.NewGrid -> {
+                if (to.page < 0) return null
+                val pages = lifted.ensurePage(to.page)
+                val blocks = pages[to.page].blocks
+                val grid = AppGrid(lifted.nextId, if (blocks.isEmpty()) APPS_PAGE_GAP else NEW_ROW_GAP, listOf(key))
+                val moved = lifted.copy(
+                    pages = pages.replace(to.page, HomePage(blocks + grid)),
+                    nextId = lifted.nextId + 1,
+                )
+                if (fits(this, moved, to.page)) AppMove(moved, Slot.Grid(to.page, grid.id, 0, false)) else null
+            }
+        }
+    }
+
+    /**
+     * Moves a widget to another row or to a row of its own. A widget alone in its
+     * row takes the row with it (same id, height and gap); taken out of a row of
+     * several it gets a new row, as high as the one it leaves. Null when it can't
+     * go there (a full row, or no room on the page).
+     */
+    fun withWidgetMoved(itemId: Long, to: BlockDrop, fits: PageFits = { _, _, _ -> true }): WidgetMove? {
+        val row = rowOfItem(itemId) ?: return null
+        val item = row.items.first { it.id == itemId }
+        if (row.items.size == 1) {
+            return when (to) {
+                is BlockDrop.Between -> withBlockMovedTo(row.id, to.page, to.before, fits)?.let { WidgetMove(it, row.id) }
+                is BlockDrop.IntoRow -> withoutBlock(row.id).intoRow(item, to, fits, this)
+            }
+        }
+        val lifted = withoutItem(itemId)
+        return when (to) {
+            is BlockDrop.IntoRow -> lifted.intoRow(item, to, fits, this)
+            is BlockDrop.Between -> {
+                val height = row.height.coerceIn(item.minHeight(), item.maxHeight())
+                val newRow = WidgetRow(lifted.nextId, NEW_ROW_GAP, height, listOf(item))
+                val moved = lifted.copy(nextId = lifted.nextId + 1).withBlockInserted(to.page, newRow, to.before)
+                if (moved != null && fits(this, moved, to.page)) WidgetMove(moved, newRow.id) else null
+            }
+        }
+    }
+
+    private fun intoRow(item: WidgetItem, to: BlockDrop.IntoRow, fits: PageFits, before: HomeLayout): WidgetMove? {
+        val target = block(to.row) as? WidgetRow ?: return null
+        if (target.items.size >= MAX_ROW_ITEMS) return null
+        val items = target.items.toMutableList().apply { add(to.index.coerceIn(0, target.items.size), item) }
+        val low = items.maxOf { it.minHeight() }
+        val high = items.minOf { it.maxHeight() }
+        val moved = mapBlock(target.id) {
+            target.copy(items = items, height = if (low <= high) target.height.coerceIn(low, high) else low)
+        }
+        return if (fits(before, moved, pageOf(target.id))) WidgetMove(moved, target.id) else null
+    }
+
+    /** Moves a whole block to [page], above [before] (or to the end). Null if it doesn't fit there. */
+    fun withBlockMovedTo(blockId: Long, page: Int, before: Long?, fits: PageFits = { _, _, _ -> true }): HomeLayout? {
+        if (before == blockId) return null
+        val block = block(blockId) ?: return null
+        val moved = withoutBlock(blockId).withBlockInserted(page, block, before) ?: return null
+        return if (fits(this, moved, page)) moved else null
+    }
+
+    /**
+     * [block] put on [page] above [before] (or at the end). Away from the top of a
+     * page a block keeps at least a little space above it.
+     */
+    private fun withBlockInserted(page: Int, block: Block, before: Long?): HomeLayout? {
+        if (page < 0) return null
+        val pages = ensurePage(page)
+        val blocks = pages[page].blocks.toMutableList()
+        val at = if (before == null) blocks.size else blocks.indexOfFirst { it.id == before }.takeIf { it >= 0 } ?: return null
+        blocks.add(at, block)
+        val spaced = blocks.mapIndexed { i, b -> if (i > 0 && b.gap < MIN_GAP) b.withGap(NEW_ROW_GAP) else b }
+        return copy(pages = pages.replace(page, HomePage(spaced)))
+    }
+
     /** Removes the empty pages (but always keeps the first one). */
     fun withoutEmptyPages(keep: Int = -1): HomeLayout {
         val kept = pages.filterIndexed { i, page -> i == 0 || i == keep || page.blocks.isNotEmpty() }
@@ -358,6 +534,32 @@ data class HomeLayout(
 
     private fun WidgetItem.minHeight() = (this as? WidgetItem.BuiltIn)?.kind?.minHeight ?: 60f
     private fun WidgetItem.maxHeight() = (this as? WidgetItem.BuiltIn)?.kind?.maxHeight ?: 420f
+
+    /**
+     * [slots] with [key] at [index]: straight into a free place; else the apps
+     * between [index] and the nearest free place move one step towards it. Null
+     * when there is no free place.
+     */
+    private fun placeAmong(slots: List<String?>, index: Int, key: String): List<String?>? {
+        if (index !in slots.indices) return null
+        val list = slots.toMutableList()
+        if (list[index] != null) {
+            val hole = (1 until list.size).firstNotNullOfOrNull { d ->
+                when {
+                    index + d < list.size && list[index + d] == null -> index + d
+                    index - d >= 0 && list[index - d] == null -> index - d
+                    else -> null
+                }
+            } ?: return null
+            if (hole > index) {
+                for (i in hole downTo index + 1) list[i] = list[i - 1]
+            } else {
+                for (i in hole until index) list[i] = list[i + 1]
+            }
+        }
+        list[index] = key
+        return list
+    }
 
     private fun mapPages(change: (List<Block>) -> List<Block>) =
         copy(pages = pages.map { HomePage(change(it.blocks)) })
@@ -421,6 +623,9 @@ data class HomeLayout(
         /** Space between two rows of apps. */
         const val APP_ROW_GAP = 22f
         const val NEW_ROW_GAP = 18f
+
+        /** Less space than this above a block that isn't the first of its page looks like a mistake. */
+        const val MIN_GAP = 9f
 
         fun fromJson(json: String): HomeLayout? = runCatching {
             val o = JSONObject(json)

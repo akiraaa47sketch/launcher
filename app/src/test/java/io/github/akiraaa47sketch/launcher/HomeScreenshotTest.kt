@@ -2,6 +2,25 @@ package io.github.akiraaa47sketch.launcher
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performScrollTo
+import io.github.akiraaa47sketch.launcher.data.AppGrid
+import io.github.akiraaa47sketch.launcher.data.PageEffect
+import io.github.akiraaa47sketch.launcher.data.Slot
+import io.github.akiraaa47sketch.launcher.ui.drag.DragController
+import io.github.akiraaa47sketch.launcher.ui.drag.DragGhost
+import io.github.akiraaa47sketch.launcher.ui.drag.DragPayload
+import io.github.akiraaa47sketch.launcher.ui.drag.DragStart
+import io.github.akiraaa47sketch.launcher.ui.drag.DropZone
+import io.github.akiraaa47sketch.launcher.ui.drag.DropZones
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -222,18 +241,24 @@ class HomeScreenshotTest {
         edit: EditState? = null,
         editActions: EditActions = object : EditActions {},
         hosted: HostedContent = { _, m -> Box(m) },
+        drag: DragController? = null,
+        pageEffect: PageEffect = PageEffect.Slide,
+        /** Part of the way to the next page (-0.5 to 0.5), as in the middle of a swipe. */
+        pageOffset: Float = 0f,
     ) {
         HomeScreen(
             model = model,
             data = data,
             settings = settings,
-            pagerState = rememberPagerState(initialPage = page) { model.layout.pages.size },
+            pagerState = rememberPagerState(initialPage = page, initialPageOffsetFraction = pageOffset) { model.layout.pages.size },
             topInset = 46.dp,
             bottomInset = 24.dp,
             actions = object : HomeActions {},
             edit = edit,
             editActions = editActions,
             hosted = hosted,
+            drag = drag,
+            pageEffect = pageEffect,
         )
     }
 
@@ -361,5 +386,74 @@ class HomeScreenshotTest {
             }
         }
         compose.onRoot().captureRoboImage("screenshots/appearance.png")
+    }
+
+    /** The animations, further down the same sheet. */
+    @Test
+    fun animationsSheet() {
+        val settings = LauncherSettings(pageEffect = PageEffect.Cards)
+        render(settings) {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp, scrim = 0.15f, maxHeight = 0.56f) {
+                AppearanceContent(settings) {}
+            }
+        }
+        compose.onNodeWithText("Voltar ao visual original").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/animations.png")
+    }
+
+    /** Pages passing as cards, in the middle of a swipe. */
+    @Test
+    fun cardsBetweenPages() {
+        render { Home(it, pageEffect = PageEffect.Cards, pageOffset = 0.42f) }
+        compose.onRoot().captureRoboImage("screenshots/cards.png")
+    }
+
+    /** Spotify carried over Galeria: the pages shrink, the apps between make room, "Remover" waits above. */
+    @Test
+    fun draggingAnApp() {
+        var drag: DragController? = null
+        render {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                DragController(scope).apply {
+                    layout = { this@HomeScreenshotTest.layout }
+                    zonesFor = { listOf(DropZone.Remove, DropZone.Uninstall) }
+                }
+            }
+            drag = controller
+            Box(Modifier.fillMaxSize()) {
+                Home(it, model = model(controller.session?.preview ?: layout), drag = controller)
+                DropZones(controller, 46.dp)
+                DragGhost(controller)
+            }
+        }
+        val controller = drag!!
+        fun tile(label: String): Rect {
+            val name = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
+            return compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick), useUnmergedTree = true)
+                .fetchSemanticsNodes().map { it.boundsInRoot }
+                .filter { it.center.y < name.center.y && name.center.x in it.left..it.right }
+                .maxBy { it.center.y }
+        }
+        val spotify = tile("Spotify")
+        val grid = layout.pages[0].blocks.last() as AppGrid
+        compose.runOnIdle {
+            controller.start(
+                DragPayload.App(favorites[2], Slot.Grid(0, grid.id, 2, fixed = true)),
+                DragStart(PointerId(1), spotify.center, spotify),
+            )
+        }
+        compose.waitForIdle()
+        // a little up, still over its own place: the pages shrink
+        compose.runOnIdle { controller.move(spotify.center - Offset(0f, 10f)) }
+        compose.waitForIdle()
+        // then over Galeria, where it is now
+        val gallery = tile("Galeria").center
+        compose.runOnIdle { controller.move(gallery) }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/dragging.png")
+        val shown = controller.session!!.preview!!.pages[0].blocks.last() as AppGrid
+        assertEquals(listOf(0, 1, 3, 4, 5, 2, 6, 7).map { favorites[it].key }, shown.apps)
     }
 }

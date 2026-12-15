@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.data.LocalIconSource
+import io.github.akiraaa47sketch.launcher.ui.drag.AppDragSource
+import io.github.akiraaa47sketch.launcher.ui.drag.DragStart
+import io.github.akiraaa47sketch.launcher.ui.drag.pressAndDrag
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
@@ -109,16 +112,26 @@ fun GlassTile(
     size: Dp,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    /** Moving on after the long press carries the tile away (see [pressAndDrag]). */
+    onDragStart: ((DragStart) -> Unit)? = null,
     onClick: () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
     GlassBox(
         modifier = modifier
             .size(size)
-            .pressable(onLongClick = onLongClick, pressedScale = 0.9f, onClick = onClick),
+            .then(
+                if (onDragStart != null) {
+                    Modifier.pressAndDrag(onClick = onClick, onLongClick = onLongClick ?: {}, onDragStart = onDragStart)
+                } else {
+                    Modifier.pressable(onLongClick = onLongClick, pressedScale = 0.9f, onClick = onClick)
+                },
+            ),
         shape = GlassShape(size * 0.31f),
         style = GlassStyle.Tile,
         contentAlignment = Alignment.Center,
+        // an icon is one bitmap: cheaper drawn again than kept in a layer of its own
+        layer = false,
         content = content,
     )
 }
@@ -138,6 +151,10 @@ fun AppTile(
     showLabel: Boolean = true,
     /** Size of the icon, as a fraction of the tile. */
     iconScale: Float = 0.8f,
+    /** Long press and move: the app is carried away. */
+    dragSource: AppDragSource? = null,
+    /** For the glass tile alone (without the name). */
+    tileModifier: Modifier = Modifier,
 ) {
     // the layout coordinates, kept without causing recompositions; read when tapped
     val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -145,8 +162,13 @@ fun AppTile(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         GlassTile(
             size = tileSize,
-            modifier = Modifier.onPlaced { place[0] = it },
+            modifier = tileModifier.onPlaced { place[0] = it },
             onLongClick = onLongClick,
+            onDragStart = if (app != null && dragSource != null) {
+                { start -> dragSource.start(app, start) }
+            } else {
+                null
+            },
             onClick = {
                 val r = place[0]?.takeIf { it.isAttached }?.boundsInWindow()
                 onClick(r?.let { AndroidRect(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) })

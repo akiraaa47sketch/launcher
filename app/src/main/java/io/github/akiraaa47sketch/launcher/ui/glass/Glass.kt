@@ -36,7 +36,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -193,6 +192,7 @@ internal class ResolvedGlass(style: GlassStyle, settings: GlassSettings, theme: 
     val bevel: Dp = style.bevel * depth
     val bevelAlpha: Float = (style.bevelAlpha * light).coerceIn(0f, 0.95f)
     val rimWidth: Dp = style.rimWidth
+    val elevation: Dp = style.elevation
     val rimColors: IntArray
     val bloom: Float = settings.bloom
 
@@ -234,15 +234,21 @@ class GlassEngine(
     internal fun resolve(style: GlassStyle): ResolvedGlass =
         resolved.getOrPut(style) { ResolvedGlass(style, settings, theme) }
 
-    /** Maps the wallpaper images onto an element whose top-left corner is at [position] (root px). */
-    internal fun backdropMatrix(position: Offset, out: Matrix): Boolean {
+    /**
+     * Maps the wallpaper images onto an element whose top-left corner is at [position]
+     * (root px) and that is shown [layerScale] times its size (inside a shrunk page).
+     */
+    internal fun backdropMatrix(position: Offset, layerScale: Float, out: Matrix): Boolean {
         val image = backdrop ?: return false
         val rw = rootSize.width.toFloat()
         val rh = rootSize.height.toFloat()
-        if (rw <= 0f || rh <= 0f) return false
+        if (rw <= 0f || rh <= 0f || layerScale <= 0f) return false
         val scale = max(rw / image.width, rh / image.height)
-        out.setScale(scale, scale)
-        out.postTranslate((rw - image.width * scale) / 2f - position.x, (rh - image.height * scale) / 2f - position.y)
+        out.setScale(scale / layerScale, scale / layerScale)
+        out.postTranslate(
+            ((rw - image.width * scale) / 2f - position.x) / layerScale,
+            ((rh - image.height * scale) / 2f - position.y) / layerScale,
+        )
         return true
     }
 
@@ -396,6 +402,8 @@ internal data class MaskKey(
     val litRim: Int,
     val bloomSigma: Int,
     val bloomAlpha: Int,
+    /** Elevation of the shadow under the glass (0 = none). */
+    val shadow: Int = 0,
 )
 
 /**
@@ -412,8 +420,21 @@ internal class MaskSet(
     val rimPad: Int,
     val bloom: Bitmap?,
     val bloomPad: Int,
+    /** A soft shadow under the glass, at a quarter of the resolution like the bloom. */
+    val shadow: Bitmap? = null,
+    val shadowPad: Int = 0,
+    /**
+     * How deep (px, from the outer edge of each mask) the masks have anything to
+     * draw: past that the glow and the rim are empty and the shadow is under the
+     * glass, so only the border strips of big pieces of glass are drawn.
+     */
+    val glowEdge: Float = Float.MAX_VALUE,
+    val rimEdge: Float = Float.MAX_VALUE,
+    val bloomEdge: Float = Float.MAX_VALUE,
+    val shadowEdge: Float = Float.MAX_VALUE,
 ) {
-    val bytes: Int = glow.allocationByteCount + rim.allocationByteCount + (bloom?.allocationByteCount ?: 0)
+    val bytes: Int = glow.allocationByteCount + rim.allocationByteCount + (bloom?.allocationByteCount ?: 0) +
+        (shadow?.allocationByteCount ?: 0)
 }
 
 internal object GlassMasks {
@@ -475,8 +496,15 @@ internal object GlassMasks {
     private const val STEPS = 14f
     private const val LUT = 1024
 
-    /** The bloom mask has a quarter of the resolution of the glass. */
+    /** The bloom and shadow masks have a quarter of the resolution of the glass. */
     const val BLOOM_SCALE = 4
+
+    // The shadow, in elevations: a soft halo all around plus a stronger one lower down.
+    private const val SHADOW_AMBIENT_SIGMA = 0.5f
+    private const val SHADOW_AMBIENT_ALPHA = 0.08f
+    private const val SHADOW_SPOT_SIGMA = 0.6f
+    private const val SHADOW_SPOT_Y = 0.45f
+    private const val SHADOW_SPOT_ALPHA = 0.2f
 
     /**
      * How much light each side catches: most on the left and the bottom-left,
@@ -644,7 +672,61 @@ internal object GlassMasks {
         } else {
             null
         }
-        return MaskSet(w, h, glow, rim, rimPad, bloom, bloomPad)
+
+        // shadow: what the elevation shadow of Android looked like (a soft dark halo
+        // all around and a stronger one below), drawn from a mask instead of being
+        // worked out again by the system for every frame in which the glass moves
+        val elevation = key.shadow / 4f
+        var shadowPad = 0
+        val shadow = if (elevation > 0f) {
+            val ambientSigma = SHADOW_AMBIENT_SIGMA * elevation
+            val spotSigma = SHADOW_SPOT_SIGMA * elevation
+            val spotY = SHADOW_SPOT_Y * elevation
+            shadowPad = ceil((3f * max(ambientSigma, spotSigma) + spotY) / BLOOM_SCALE).toInt() * BLOOM_SCALE
+            val sw = (iw + 2 * shadowPad + BLOOM_SCALE - 1) / BLOOM_SCALE
+            val sh = (ih + 2 * shadowPad + BLOOM_SCALE - 1) / BLOOM_SCALE
+            // 0.5 erfc(t / sqrt 2): how much of a blurred edge covers a point t sigmas outside it
+            val profile = FloatArray(LUT + 1) { i -> 0.5f * erfc((i / LUT.toFloat() * 8f - 4f) / sqrt(2f)) }
+            fun cover(s: Float, sigma: Float): Float {
+                val t = s / sigma
+                if (t <= -4f) return 1f
+                if (t >= 4f) return 0f
+                return profile[((t + 4f) / 8f * LUT).toInt().coerceIn(0, LUT)]
+            }
+            alphaBitmap(sw, sh) { out, stride ->
+                for (y in 0 until sh) {
+                    val py = (y + 0.5f) * BLOOM_SCALE - shadowPad
+                    for (x in 0 until sw) {
+                        val px = (x + 0.5f) * BLOOM_SCALE - shadowPad
+                        val ambient = SHADOW_AMBIENT_ALPHA * cover(sdf(px, py, w, h, radii), ambientSigma)
+                        val spot = SHADOW_SPOT_ALPHA * cover(sdf(px, py - spotY, w, h, radii), spotSigma)
+                        val a = 1f - (1f - ambient) * (1f - spot)
+                        out[y * stride + x] = (a * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                    }
+                }
+            }
+        } else {
+            null
+        }
+        return MaskSet(
+            w, h, glow, rim, rimPad, bloom, bloomPad, shadow, shadowPad,
+            glowEdge = bevel + maxRadius + 2f,
+            rimEdge = rimPad + rimWidth / 2f + maxRadius + 3f,
+            bloomEdge = bloomPad + 0.55f * sigma * 2.6f + maxRadius + BLOOM_SCALE.toFloat(),
+            shadowEdge = shadowPad + maxRadius + BLOOM_SCALE.toFloat(),
+        )
+    }
+
+    /** erfc within 1.2e-7 (Numerical Recipes). */
+    private fun erfc(x: Float): Float {
+        val z = abs(x.toDouble())
+        val t = 1.0 / (1.0 + 0.5 * z)
+        val r = t * kotlin.math.exp(
+            -z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 +
+                t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 +
+                    t * (-0.82215223 + t * 0.17087277)))))))),
+        )
+        return (if (x >= 0f) r else 2.0 - r).toFloat()
     }
 }
 
@@ -662,6 +744,7 @@ private class GlassPainter(
     private val path = Path()
     private val matrix = Matrix()
     private var matrixFor: Offset? = null
+    private var matrixScale = 1f
 
     private val backdropShader = engine.backdrop?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
     private val glowShader = engine.glowLit?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
@@ -682,6 +765,7 @@ private class GlassPainter(
     private val glowPaint = glowShader?.let { s -> Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = s } }
     private val rimLitPaint = rimShader?.let { s -> Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = s } }
     private val bloomPaint = bloomShader?.let { s -> Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = s } }
+    private val shadowPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { color = android.graphics.Color.BLACK }
     private val rimPaint: Paint?
     val maskKey: MaskKey
 
@@ -748,6 +832,7 @@ private class GlassPainter(
             litRim = (glass.litRim * 1000f).roundToInt(),
             bloomSigma = if (bloom > 0.01f) ((3f + 9f * bloom) * density * 4f).roundToInt() else 0,
             bloomAlpha = if (bloom > 0.01f) ((0.22f + 0.5f * bloom) * 1000f).roundToInt() else 0,
+            shadow = (glass.elevation.value * density * 4f).roundToInt(),
         )
     }
 
@@ -760,10 +845,11 @@ private class GlassPainter(
      * Draws the glass at [position] (root px). [masks] can have been made for
      * another size (while the right ones are being built): they are stretched.
      */
-    fun draw(canvas: android.graphics.Canvas, position: Offset, masks: MaskSet?) {
-        if (position != matrixFor) {
+    fun draw(canvas: android.graphics.Canvas, position: Offset, layerScale: Float, masks: MaskSet?) {
+        if (position != matrixFor || layerScale != matrixScale) {
             matrixFor = position
-            if (engine.backdropMatrix(position, matrix)) {
+            matrixScale = layerScale
+            if (engine.backdropMatrix(position, layerScale, matrix)) {
                 backdropShader?.setLocalMatrix(matrix)
                 glowShader?.setLocalMatrix(matrix)
                 rimShader?.setLocalMatrix(matrix)
@@ -771,29 +857,37 @@ private class GlassPainter(
             }
         }
         val hasBackdrop = engine.backdrop != null && engine.rootSize.width > 0
+        val sx = if (masks != null) size.width / masks.width else 1f
+        val sy = if (masks != null) size.height / masks.height else 1f
+        masks?.shadow?.let {
+            drawMask(canvas, it, masks.shadowPad.toFloat(), GlassMasks.BLOOM_SCALE, sx, sy, shadowPaint, masks.shadowEdge)
+        }
         val fill = if (hasBackdrop) backdropPaint ?: tintPaint else tintPaint
         canvas.drawPath(path, fill)
         lightPaint?.let { canvas.drawPath(path, it) }
         if (hasBackdrop && masks != null) {
-            val sx = size.width / masks.width
-            val sy = size.height / masks.height
-            glowPaint?.let { drawMask(canvas, masks.glow, 0f, 1, sx, sy, it) }
-            rimLitPaint?.let { drawMask(canvas, masks.rim, masks.rimPad.toFloat(), 1, sx, sy, it) }
+            glowPaint?.let { drawMask(canvas, masks.glow, 0f, 1, sx, sy, it, masks.glowEdge) }
+            rimLitPaint?.let { drawMask(canvas, masks.rim, masks.rimPad.toFloat(), 1, sx, sy, it, masks.rimEdge) }
         }
         rimPaint?.let { canvas.drawPath(path, it) }
         if (hasBackdrop && masks != null) {
             val bloom = masks.bloom
             if (bloom != null) {
                 bloomPaint?.let {
-                    val sx = size.width / masks.width
-                    val sy = size.height / masks.height
-                    drawMask(canvas, bloom, masks.bloomPad.toFloat(), GlassMasks.BLOOM_SCALE, sx, sy, it)
+                    drawMask(canvas, bloom, masks.bloomPad.toFloat(), GlassMasks.BLOOM_SCALE, sx, sy, it, masks.bloomEdge)
                 }
             }
         }
     }
 
-    /** Draws a mask whose top-left pixel is [pad] px above and left of the glass, [scale] px per pixel. */
+    private val src = android.graphics.Rect()
+
+    /**
+     * Draws a mask whose top-left pixel is [pad] px above and left of the glass,
+     * [scale] px per pixel. Only what is less than [edge] px from its border has
+     * anything to draw, so a big mask is drawn as four strips along its sides:
+     * the inside of a card or of the drawer isn't painted for nothing.
+     */
     private fun drawMask(
         canvas: android.graphics.Canvas,
         mask: Bitmap,
@@ -802,19 +896,63 @@ private class GlassPainter(
         sx: Float,
         sy: Float,
         paint: Paint,
+        edge: Float,
     ) {
-        dst.set(-pad * sx, -pad * sy, (mask.width * scale - pad) * sx, (mask.height * scale - pad) * sy)
-        canvas.drawBitmap(mask, null, dst, paint)
+        val left = -pad * sx
+        val top = -pad * sy
+        val ux = scale * sx
+        val uy = scale * sy
+        val mw = mask.width
+        val mh = mask.height
+        val e = ceil(edge / scale).toInt()
+        if (mw * mh < 40_000 || 3 * e >= mw || 3 * e >= mh) {
+            dst.set(left, top, left + mw * ux, top + mh * uy)
+            canvas.drawBitmap(mask, null, dst, paint)
+            return
+        }
+        fun part(x0: Int, y0: Int, x1: Int, y1: Int) {
+            src.set(x0, y0, x1, y1)
+            dst.set(left + x0 * ux, top + y0 * uy, left + x1 * ux, top + y1 * uy)
+            canvas.drawBitmap(mask, src, dst, paint)
+        }
+        part(0, 0, mw, e)
+        part(0, mh - e, mw, mh)
+        part(0, e, e, mh - e)
+        part(mw - e, e, mw, mh - e)
     }
 }
 
-private class GlassNode(
+/**
+ * Where the glass is drives what it shows, and the system only reports positions
+ * that come from the layout. Animations that move things with graphicsLayer
+ * (cheaper: nothing is laid out again) call [refresh] when they end.
+ */
+object GlassPositions {
+    private val nodes = LinkedHashSet<GlassNode>()
+
+    internal fun add(node: GlassNode) {
+        nodes += node
+    }
+
+    internal fun remove(node: GlassNode) {
+        nodes -= node
+    }
+
+    /** Every piece of glass reads where it is again (main thread). */
+    fun refresh() {
+        nodes.toList().forEach { it.refreshPosition() }
+    }
+}
+
+internal class GlassNode(
     var engine: GlassEngine,
     var shape: GlassShape,
     var style: GlassStyle,
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
 
     private var position = Offset.Zero
+    private var layerScale = 1f
+    private var coordinates: LayoutCoordinates? = null
     private var painter: GlassPainter? = null
 
     /** The masks drawn last time: drawn again (stretched) while the new ones are built. */
@@ -831,8 +969,14 @@ private class GlassNode(
         invalidateDraw()
     }
 
+    override fun onAttach() {
+        GlassPositions.add(this)
+    }
+
     override fun onDetach() {
         stopWaiting()
+        GlassPositions.remove(this)
+        coordinates = null
     }
 
     private fun stopWaiting() {
@@ -841,9 +985,19 @@ private class GlassNode(
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
-        val p = coordinates.positionInRoot()
-        if (p != position) {
+        this.coordinates = coordinates
+        refreshPosition()
+    }
+
+    fun refreshPosition() {
+        val c = coordinates?.takeIf { it.isAttached } ?: return
+        val p = c.positionInRoot()
+        // shown smaller or bigger than it is (a page shrinking): the wallpaper inside follows
+        val w = c.size.width.toFloat()
+        val s = if (w >= 1f) ((c.localToRoot(Offset(w, 0f)).x - p.x) / w).takeIf { it > 0.05f } ?: 1f else 1f
+        if (p != position || s != layerScale) {
             position = p
+            layerScale = s
             invalidateDraw()
         }
     }
@@ -875,7 +1029,7 @@ private class GlassNode(
                 painter = p
             }
             masksFor(p.maskKey)?.let { shown = it }
-            p.draw(drawContext.canvas.nativeCanvas, position, shown)
+            p.draw(drawContext.canvas.nativeCanvas, position, layerScale, shown)
         }
         drawContent()
     }
@@ -910,7 +1064,11 @@ fun Modifier.glassContent(engine: GlassEngine, bloom: Boolean = true): Modifier 
     renderEffect = if (bloom) engine.contentBloom else null
 }
 
-/** A Box made of glass. */
+/**
+ * A Box made of glass. Its content gets a layer of its own ([layer]) so that a
+ * page of text moves as one texture; content that is cheap to draw (an icon)
+ * goes without one unless the bloom needs it.
+ */
 @Composable
 fun GlassBox(
     modifier: Modifier = Modifier,
@@ -918,23 +1076,20 @@ fun GlassBox(
     style: GlassStyle = GlassStyle.Card,
     contentAlignment: Alignment = Alignment.TopStart,
     bloom: Boolean = true,
+    layer: Boolean = true,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val engine = LocalGlassEngine.current
-    val outline = remember(shape, engine.cornerScale) { shape.composeShape(engine.cornerScale) }
     Box(
-        modifier = modifier
-            .then(
-                if (style.elevation > 0.dp) {
-                    Modifier.shadow(style.elevation, outline, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                } else {
-                    Modifier
-                },
-            )
-            .glass(engine, shape, style),
+        modifier = modifier.glass(engine, shape, style),
         propagateMinConstraints = true,
     ) {
-        Box(Modifier.glassContent(engine, bloom), contentAlignment = contentAlignment, content = content)
+        val ownLayer = layer || (bloom && engine.contentBloom != null)
+        Box(
+            if (ownLayer) Modifier.glassContent(engine, bloom) else Modifier,
+            contentAlignment = contentAlignment,
+            content = content,
+        )
     }
 }
 

@@ -40,6 +40,13 @@ internal fun wrapDegrees(d: Float): Float {
     return if (abs(v) < 0.5f) 0f else v
 }
 
+/** How the pages of the home screen look while they slide. */
+enum class PageEffect(val title: String) {
+    Slide("Deslizar"),
+    Depth("Profundidade"),
+    Cards("Cartas"),
+}
+
 /** Everything the user can change in the look of the launcher. */
 @Immutable
 data class LauncherSettings(
@@ -54,6 +61,9 @@ data class LauncherSettings(
     /** Ask for the fastest refresh rate of the screen (120 Hz). */
     val highRefresh: Boolean = true,
     val showFps: Boolean = false,
+    val pageEffect: PageEffect = PageEffect.Slide,
+    /** The home screen comes forward when it is shown again (after an app). */
+    val zoomOnReturn: Boolean = true,
 ) {
     val iconScale: Float get() = 0.8f + 0.4f * iconSize
 
@@ -72,6 +82,8 @@ data class LauncherSettings(
         put("dock", showDock)
         put("highRefresh", highRefresh)
         put("fps", showFps)
+        put("pageEffect", pageEffect.name)
+        put("zoomOnReturn", zoomOnReturn)
     }.toString()
 
     companion object {
@@ -98,6 +110,8 @@ data class LauncherSettings(
                     showDock = o.optBoolean("dock", d.showDock),
                     highRefresh = o.optBoolean("highRefresh", d.highRefresh),
                     showFps = o.optBoolean("fps", d.showFps),
+                    pageEffect = runCatching { PageEffect.valueOf(o.optString("pageEffect")) }.getOrDefault(d.pageEffect),
+                    zoomOnReturn = o.optBoolean("zoomOnReturn", d.zoomOnReturn),
                 )
             }.getOrDefault(LauncherSettings())
         }

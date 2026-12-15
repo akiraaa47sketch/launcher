@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -23,11 +24,21 @@ interface IconSource {
     suspend fun load(key: String, sizePx: Int): ImageBitmap?
     /** The app's logo alone (no icon background), filling the whole box: for small badges. */
     suspend fun loadLogo(packageName: String, sizePx: Int): ImageBitmap?
+
+    /** Makes these icons ahead of time (and sends them to the GPU), so they show at once. */
+    suspend fun preload(keys: List<String>, sizePx: Int) {}
 }
 
 object EmptyIconSource : IconSource {
     override fun cached(key: String, sizePx: Int): ImageBitmap? = null
     override suspend fun load(key: String, sizePx: Int): ImageBitmap? = null
+    override suspend fun preload(keys: List<String>, sizePx: Int) = withContext(Dispatchers.Default) {
+        for (key in keys) {
+            if (cached(key, sizePx) == null) load(key, sizePx)?.prepareToDraw()
+            yield()
+        }
+    }
+
     override suspend fun loadLogo(packageName: String, sizePx: Int): ImageBitmap? = null
 }
 
@@ -35,7 +46,10 @@ val LocalIconSource = staticCompositionLocalOf<IconSource> { EmptyIconSource }
 
 class IconLoader(private val context: Context, private val apps: AppRepository) : IconSource {
 
-    private val cache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
+    // room for the drawer and the home screen at once, within what the app may use
+    private val cache = object : LruCache<String, ImageBitmap>(
+        (Runtime.getRuntime().maxMemory() / 8).coerceIn(16L * 1024 * 1024, 48L * 1024 * 1024).toInt(),
+    ) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 

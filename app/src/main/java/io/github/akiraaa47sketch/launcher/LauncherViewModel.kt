@@ -9,9 +9,11 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
+import io.github.akiraaa47sketch.launcher.data.AppDrop
 import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.data.AppRepository
+import io.github.akiraaa47sketch.launcher.data.BlockDrop
 import io.github.akiraaa47sketch.launcher.data.CalendarRepository
 import io.github.akiraaa47sketch.launcher.data.CalendarState
 import io.github.akiraaa47sketch.launcher.data.DefaultLayout
@@ -20,6 +22,7 @@ import io.github.akiraaa47sketch.launcher.data.IconLoader
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.LayoutStore
 import io.github.akiraaa47sketch.launcher.data.MediaRepository
+import io.github.akiraaa47sketch.launcher.data.PageFits
 import io.github.akiraaa47sketch.launcher.data.SettingsStore
 import io.github.akiraaa47sketch.launcher.data.Slot
 import io.github.akiraaa47sketch.launcher.data.WallpaperRepository
@@ -245,6 +248,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun splitOut(item: Long) = edit { it.withItemSplit(item) }
 
     fun moveToPage(block: Long, page: Int) = edit { it.withBlockOnPage(block, page) }
+
+    /**
+     * Whether a page still fits on the screen after a change (a page that was
+     * already too full may stay as full as it was).
+     */
+    val fits: PageFits = { before, after, page ->
+        val columns = settings.value.columns
+        val row = appRowHeight()
+        val height = after.contentHeight(page, columns, row)
+        height <= pageCapacity + 0.5f || height <= before.contentHeight(page, columns, row) + 0.5f
+    }
+
+    /** Puts a dragged app where it was dropped; false if it can't go there. */
+    fun moveApp(key: String, from: Slot, to: AppDrop): Boolean {
+        var moved = false
+        edit { layout -> layout.withAppMoved(key, from, to, fits)?.also { moved = true }?.layout ?: layout }
+        return moved
+    }
+
+    /** Puts a dragged widget where it was dropped; the row it ended in, or null. */
+    fun moveWidget(item: Long, to: BlockDrop): Long? {
+        var row: Long? = null
+        edit { layout -> layout.withWidgetMoved(item, to, fits)?.also { row = it.row }?.layout ?: layout }
+        return row
+    }
+
+    /** Puts a dragged block on [page] above [before] (or at the end); false if it doesn't fit. */
+    fun moveBlockTo(block: Long, page: Int, before: Long?): Boolean {
+        var moved = false
+        edit { layout -> layout.withBlockMovedTo(block, page, before, fits)?.also { moved = true } ?: layout }
+        return moved
+    }
 
     fun setNote(item: Long, text: String) = edit { it.withNote(item, text) }
 

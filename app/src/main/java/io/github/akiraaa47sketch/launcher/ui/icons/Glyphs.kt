@@ -505,6 +505,19 @@ object Glyphs {
         drawLine(color, Offset(9f * u, 12f * u), Offset(15f * u, 12f * u), 1.9f * u, StrokeCap.Round)
     }
 
+    /** A small screen inside four corners: the home screen zooming back in. */
+    fun DrawScope.zoom(color: Color) = grid24 { u ->
+        val st = stroke(u)
+        drawRoundRect(color, Offset(8f * u, 8f * u), Size(8f * u, 8f * u), CornerRadius(2f * u), style = st)
+        val corners = Path().apply {
+            moveTo(3.5f * u, 8.5f * u); lineTo(3.5f * u, 3.5f * u); lineTo(8.5f * u, 3.5f * u)
+            moveTo(15.5f * u, 3.5f * u); lineTo(20.5f * u, 3.5f * u); lineTo(20.5f * u, 8.5f * u)
+            moveTo(20.5f * u, 15.5f * u); lineTo(20.5f * u, 20.5f * u); lineTo(15.5f * u, 20.5f * u)
+            moveTo(8.5f * u, 20.5f * u); lineTo(3.5f * u, 20.5f * u); lineTo(3.5f * u, 15.5f * u)
+        }
+        drawPath(corners, color, style = st)
+    }
+
     /** A pane of glass with two glints; crossed out when [on] is false. */
     fun DrawScope.glass(color: Color, on: Boolean = true) = grid24 { u ->
         drawRoundRect(color, Offset(4f * u, 4f * u), Size(16f * u, 16f * u), CornerRadius(4.5f * u), style = stroke(u))

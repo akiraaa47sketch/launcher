@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.BuildConfig
 import io.github.akiraaa47sketch.launcher.data.ColorMode
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
+import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.SystemWallpaperProblem
 import io.github.akiraaa47sketch.launcher.data.WallpaperSource
 import io.github.akiraaa47sketch.launcher.data.WidgetKind
@@ -36,6 +37,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.refresh
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.search
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speed
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.widgets
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.zoom
 import io.github.akiraaa47sketch.launcher.ui.sheets.ChoiceChips
 import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSlider
 import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSwitch
@@ -59,10 +61,10 @@ fun HomeMenuContent(
     onSettings: () -> Unit,
 ) {
     SheetTitle("Tela inicial")
-    SheetRow("Editar tela inicial", { pencil(it) }, "Mover, redimensionar e remover widgets", onClick = onEdit)
+    SheetRow("Editar tela inicial", { pencil(it) }, "Arrastar, redimensionar e remover widgets", onClick = onEdit)
     SheetRow("Adicionar widget", { widgets(it) }, "Relógio, clima, agenda, música, apps…", onClick = onWidgets)
     SheetRow("Papel de parede", { image(it) }, "Do celular, da galeria ou o original", onClick = onWallpaper)
-    SheetRow("Aparência", { palette(it) }, "Vidro, bloom, cores e ícones", onClick = onAppearance)
+    SheetRow("Aparência", { palette(it) }, "Vidro, bloom, cores, ícones e animações", onClick = onAppearance)
     SheetRow("Configurações", { gear(it) }, "Clima, música, 120 Hz e mais", onClick = onSettings)
 }
 
@@ -113,8 +115,25 @@ fun AppearanceContent(settings: LauncherSettings, update: ((LauncherSettings) ->
     SheetRow("Dock", { home(it) }, "A barra de apps fixa embaixo", trailing = { GlassSwitch(settings.showDock) }) {
         update { it.copy(showDock = !it.showDock) }
     }
+    SheetSection("Animações")
+    SheetText("Ao passar as páginas")
+    ChoiceChips(
+        options = PageEffect.entries,
+        selected = settings.pageEffect,
+        label = { it.title },
+        onSelect = { effect -> update { it.copy(pageEffect = effect) } },
+    )
+    SheetRow(
+        "Zoom ao voltar", { zoom(it) }, "A tela inicial se aproxima quando você sai de um app",
+        trailing = { GlassSwitch(settings.zoomOnReturn) },
+    ) { update { it.copy(zoomOnReturn = !it.zoomOnReturn) } }
     SheetButton("Voltar ao visual original") {
-        update { it.copy(glass = GlassSettings(), colorMode = ColorMode.Auto, iconSize = 0.5f, columns = 4, showLabels = true, showDock = true) }
+        update {
+            it.copy(
+                glass = GlassSettings(), colorMode = ColorMode.Auto, iconSize = 0.5f, columns = 4,
+                showLabels = true, showDock = true, pageEffect = PageEffect.Slide, zoomOnReturn = true,
+            )
+        }
     }
 }
 

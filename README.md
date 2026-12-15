@@ -2,13 +2,15 @@
 
 Launcher de tela inicial para Android com efeito de vidro (glassmorphism):
 relógio, clima, bateria, música, pesquisa do Google, agenda, previsão, notas,
-widgets de outros apps, apps em blocos de vidro e dock. Tudo dá para mover,
-redimensionar e trocar, e o vidro se ajusta a qualquer papel de parede.
-Funciona no Android 8.0 ou mais novo.
+widgets de outros apps, apps em blocos de vidro e dock. Apps e widgets mudam de
+lugar arrastando com o dedo, dá para redimensionar e trocar tudo, e o vidro se
+ajusta a qualquer papel de parede. Funciona no Android 8.0 ou mais novo.
 
 ![Tela inicial, gaveta de apps e menu de app](docs/preview.jpg)
 
 ![Editando a tela inicial, ajustes do vidro, outro papel de parede e mais widgets](docs/preview-customize.jpg)
+
+![Arrastando um app, páginas passando como cartas e as opções de animação](docs/preview-drag.jpg)
 
 ## Instalar no celular
 
@@ -30,12 +32,13 @@ Funciona no Android 8.0 ou mais novo.
 
 | Gesto | O que faz |
 |---|---|
-| Deslizar para cima (ou botão ⋮⋮⋮ do dock) | Gaveta com todos os apps e busca |
+| Deslizar para cima (ou botão ⋮⋮⋮ do dock) | Gaveta com todos os apps e busca (ela acompanha o dedo) |
 | Deslizar para baixo | Abre a barra de notificações |
 | Deslizar para os lados | Outras páginas |
 | Tocar e segurar o fundo | Menu: editar, adicionar widget, papel de parede, aparência, configurações |
 | Tocar e segurar um widget | Entra no modo de edição com esse widget escolhido |
 | Tocar e segurar um app | Trocar, remover, editar a tela, informações do app, desinstalar |
+| Segurar e arrastar um app ou widget | Muda de lugar (veja abaixo) |
 | Tocar num espaço vazio (+) | Escolher um app para aquele lugar |
 | Botão Início | Fecha o que estiver aberto e volta para a primeira página |
 
@@ -43,6 +46,22 @@ Os cards também respondem ao toque: relógio → alarmes,
 clima → previsão completa, linha de eventos → agenda, bateria → uso da bateria, música → abre o player
 (com tocar/pausar, anterior, próxima, aleatório e saída de áudio), Google →
 pesquisa, microfone → pesquisa por voz, câmera colorida → Google Lens.
+
+## Arrastar apps e widgets
+
+Segure um app ou um widget e, sem soltar, arraste: as páginas encolhem um
+pouco, o que está no caminho abre espaço e você vê onde ele vai ficar.
+
+- **Apps:** solte em outro lugar da grade, no dock (se o lugar estiver ocupado,
+  os dois trocam) ou embaixo do último bloco de uma página, que ganha uma grade
+  nova. Da **gaveta** também dá: segure um app e arraste para a tela inicial.
+- **Widgets:** solte entre duas linhas, ao lado de outros widgets (até 3 por
+  linha) ou em outra página. No modo de edição, segure o contorno de uma grade
+  de apps para levar o bloco inteiro.
+- **Outra página:** pare o dedo na borda da tela e a página passa. Depois da
+  última sempre aparece uma página vazia para soltar.
+- **Remover** e **Desinstalar** aparecem no alto enquanto você arrasta: é só
+  soltar em cima. O botão Início cancela e devolve tudo ao lugar.
 
 ## Personalizar a tela inicial
 
@@ -76,6 +95,8 @@ Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do pain
 - **Cor:** *Automática* (segue as cores do papel de parede), roxo, azul, ciano,
   verde, amarelo, laranja, vermelho, rosa ou neutro.
 - **Apps:** tamanho dos ícones, 4 ou 5 colunas, nomes dos apps e dock.
+- **Animações:** como as páginas passam (*Deslizar*, *Profundidade* ou
+  *Cartas*) e o zoom da tela inicial quando você volta de um app.
 - **Voltar ao visual original** desfaz tudo.
 
 ## Papel de parede
@@ -115,7 +136,9 @@ Em **Configurações → Desempenho** dá para desligar isso (economiza bateria)
 ligar **Mostrar FPS**, um contador de quadros no canto da tela para conferir
 no seu celular. O desfoque é calculado uma vez só, quando o papel de parede
 muda, então não pesa enquanto você usa; o efeito mais pesado é o **bloom**, que
-pode ser desligado em *Aparência*.
+pode ser desligado em *Aparência*. A gaveta de apps fica pronta em segundo
+plano logo depois que o launcher abre, com os ícones já carregados: ela abre
+na hora, acompanha o dedo e rola sem recriar nada.
 
 ## Permissões (todas opcionais)
 
@@ -141,7 +164,8 @@ mesma chave.
 - Testes e capturas de tela (Robolectric + Roborazzi, com dados iguais aos da
   imagem de referência): `./gradlew recordRoborazziDebug` → `app/screenshots/`.
   Inclui testes do layout da tela inicial, das cores do papel de parede e dos
-  fluxos do app (menu, adicionar widget, segurar e arrastar para redimensionar).
+  fluxos do app (menu, adicionar widget, redimensionar e arrastar apps e
+  widgets com um dedo simulado).
 - Papel de parede padrão: `python3 tools/wallpaper/generate_wallpaper.py`
   (precisa de `numpy` e `Pillow`)
 - Assinatura: `keystore/glass-launcher.jks` (alias e senhas `glasslauncher`).
