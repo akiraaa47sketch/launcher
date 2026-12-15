@@ -17,10 +17,10 @@ data class AppInfo(
     val packageName: String get() = component.packageName
 }
 
-/** A place on the home screen an app can live in. */
+/** Where an app is: a place in a grid of the home screen, in the dock, or only in the drawer. */
 sealed interface Slot {
-    data class Favorite(val index: Int) : Slot
+    /** Place [index] of the grid [block] on [page]; [fixed] grids keep empty places. */
+    data class Grid(val page: Int, val block: Long, val index: Int, val fixed: Boolean) : Slot
     data class Dock(val index: Int) : Slot
-    data class Page(val page: Int, val index: Int) : Slot
     data object Drawer : Slot
 }

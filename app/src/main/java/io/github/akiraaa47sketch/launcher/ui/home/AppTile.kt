@@ -18,18 +18,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +46,7 @@ import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.plus
 import io.github.akiraaa47sketch.launcher.ui.theme.LabelShadow
-import io.github.akiraaa47sketch.launcher.ui.theme.Palette
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import androidx.compose.ui.text.font.FontWeight
 import android.graphics.Rect as AndroidRect
@@ -93,9 +96,8 @@ fun AppIconImage(app: AppInfo, size: Dp, modifier: Modifier = Modifier, colorFil
 fun PackageIconImage(packageName: String, size: Dp, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
     val source = LocalIconSource.current
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
-    val icon: ImageBitmap? by produceState<ImageBitmap?>(null, packageName, px, source) {
-        value = source.loadLogo(packageName, px)
-    }
+    var icon by remember(packageName, px, source) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(packageName, px, source) { icon = source.loadLogo(packageName, px) }
     Box(modifier.size(size)) {
         icon?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), colorFilter = colorFilter) }
     }
@@ -137,20 +139,23 @@ fun AppTile(
     /** Size of the icon, as a fraction of the tile. */
     iconScale: Float = 0.8f,
 ) {
-    val bounds = remember { mutableStateOf<AndroidRect?>(null) }
+    // the layout coordinates, kept without causing recompositions; read when tapped
+    val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val theme = LocalTheme.current
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         GlassTile(
             size = tileSize,
-            modifier = Modifier.onGloballyPositioned { bounds.value = it.boundsInWindow().let { r ->
-                    AndroidRect(r.left.roundToInt(), r.top.roundToInt(), r.right.roundToInt(), r.bottom.roundToInt())
-                } },
+            modifier = Modifier.onPlaced { place[0] = it },
             onLongClick = onLongClick,
-            onClick = { onClick(bounds.value) },
+            onClick = {
+                val r = place[0]?.takeIf { it.isAttached }?.boundsInWindow()
+                onClick(r?.let { AndroidRect(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) })
+            },
         ) {
             if (app != null) {
                 AppIconImage(app, tileSize * iconScale)
             } else {
-                Glyph(Modifier.size(tileSize * 0.34f)) { plus(Palette.Icon.copy(alpha = 0.55f)) }
+                Glyph(Modifier.size(tileSize * 0.34f)) { plus(theme.icon.copy(alpha = 0.55f)) }
             }
         }
         if (showLabel) {
@@ -158,7 +163,7 @@ fun AppTile(
                 if (label != null) {
                     BasicText(
                         text = label,
-                        style = textStyle(labelSize, Palette.TextPrimary, FontWeight.Normal, LabelShadow)
+                        style = textStyle(labelSize, theme.textPrimary, FontWeight.Normal, LabelShadow)
                             .copy(textAlign = TextAlign.Center),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

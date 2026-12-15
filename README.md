@@ -1,10 +1,14 @@
 # Glass Launcher
 
-Launcher de tela inicial para Android com efeito de vidro (glassmorphism) roxo:
-relógio, clima, bateria, música, pesquisa do Google, apps em blocos de vidro e
-dock. Funciona no Android 8.0 ou mais novo.
+Launcher de tela inicial para Android com efeito de vidro (glassmorphism):
+relógio, clima, bateria, música, pesquisa do Google, agenda, previsão, notas,
+widgets de outros apps, apps em blocos de vidro e dock. Tudo dá para mover,
+redimensionar e trocar, e o vidro se ajusta a qualquer papel de parede.
+Funciona no Android 8.0 ou mais novo.
 
 ![Tela inicial, gaveta de apps e menu de app](docs/preview.jpg)
+
+![Editando a tela inicial, ajustes do vidro, outro papel de parede e mais widgets](docs/preview-customize.jpg)
 
 ## Instalar no celular
 
@@ -22,53 +26,122 @@ dock. Funciona no Android 8.0 ou mais novo.
 > O APK também fica nos *Artifacts* de cada execução em **Actions**, mas lá
 > ele vem dentro de um `.zip`; pelo **Releases** é mais simples.
 
-## Permissões (todas opcionais)
-
-| Permissão | Para quê |
-|---|---|
-| Localização | Clima da cidade onde você está. Sem ela, usa a cidade escolhida nas configurações (padrão: Itapetininga). |
-| Agenda | Mostrar no relógio o próximo evento do dia. |
-| Acesso a notificações | Card de música: ver o que está tocando e controlar Spotify, YouTube Music, Deezer etc. |
-
-**Acesso a notificações no Android 13 ou mais novo:** como o app não vem da
-Play Store, o Android bloqueia essa opção até você liberar:
-*Configurações → Apps → Glass Launcher → ⋮ (canto superior direito) →
-Permitir configurações restritas*. Depois toque no card de música (ou em
-*Controle de música* nas configurações do launcher) e ative o Glass Launcher.
-
 ## Como usar
 
 | Gesto | O que faz |
 |---|---|
 | Deslizar para cima (ou botão ⋮⋮⋮ do dock) | Gaveta com todos os apps e busca |
 | Deslizar para baixo | Abre a barra de notificações |
-| Deslizar para os lados | Outras páginas de apps |
-| Tocar e segurar um app | Trocar, remover, informações do app, desinstalar |
+| Deslizar para os lados | Outras páginas |
+| Tocar e segurar o fundo | Menu: editar, adicionar widget, papel de parede, aparência, configurações |
+| Tocar e segurar um widget | Entra no modo de edição com esse widget escolhido |
+| Tocar e segurar um app | Trocar, remover, editar a tela, informações do app, desinstalar |
 | Tocar num espaço vazio (+) | Escolher um app para aquele lugar |
-| Tocar e segurar o fundo | Configurações do launcher |
+| Botão Início | Fecha o que estiver aberto e volta para a primeira página |
 
 Os cards também respondem ao toque: relógio → alarmes,
 clima → previsão completa, linha de eventos → agenda, bateria → uso da bateria, música → abre o player
 (com tocar/pausar, anterior, próxima, aleatório e saída de áudio), Google →
 pesquisa, microfone → pesquisa por voz, câmera colorida → Google Lens.
 
-Nas configurações (segure o fundo) dá para trocar o papel de parede por uma
-foto da galeria, voltar ao papel de parede roxo original, aplicá-lo também na
-tela de bloqueio, escolher a cidade do clima e baixar atualizações.
+## Personalizar a tela inicial
+
+Segure um widget (ou segure o fundo → **Editar tela inicial**). No modo de
+edição:
+
+- **Toque num widget** para escolhê-lo. Arraste a **barra de baixo** para
+  mudar a altura da linha e a **barra entre dois widgets** para mudar a
+  largura de cada um.
+- A barra de baixo vira uma barra de ferramentas: ↑ ↓ sobem ou descem a linha,
+  ← → trocam o widget de lugar dentro da linha, os botões de juntar/separar
+  põem o widget na linha de cima ou numa linha só dele, **‹ pág. / pág. ›**
+  levam para outra página, e a lixeira remove.
+- Sem nada escolhido, a barra tem **Widgets** (adicionar), **Página** (nova
+  página), **Fundo** (papel de parede) e **Pronto**.
+
+Widgets do próprio launcher: relógio, clima, bateria, música, pesquisa,
+relógio analógico, agenda da semana, previsão dos próximos dias, nota (um
+lembrete escrito por você), espaço vazio e linhas de apps. Em **De outros
+apps** aparecem os widgets dos apps instalados (Spotify, Google, Agenda…):
+eles ganham um fundo de vidro (o botão **vidro** do modo de edição tira esse
+fundo, para widgets que já têm o próprio) e também podem ser redimensionados.
+
+## Aparência
+
+Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do painel:
+
+- **Vidro:** desfoque, cor do vidro, brilho das bordas, espessura, cantos
+  arredondados, **bloom** (um brilho em volta dos cards e ícones) e escurecer o
+  fundo.
+- **Cor:** *Automática* (segue as cores do papel de parede), roxo, azul, ciano,
+  verde, amarelo, laranja, vermelho, rosa ou neutro.
+- **Apps:** tamanho dos ícones, 4 ou 5 colunas, nomes dos apps e dock.
+- **Voltar ao visual original** desfaz tudo.
+
+## Papel de parede
+
+Segure o fundo → **Papel de parede**:
+
+- **Do celular:** usa o mesmo papel de parede do sistema e acompanha quando
+  você troca. Para ler a imagem, o Android pede uma permissão: no Android 13 ou
+  mais novo é *Acesso a todos os arquivos* (o launcher abre a tela certa, é só
+  ligar o Glass Launcher e voltar); do 8.1 ao 12 é a permissão de
+  *Armazenamento* (ou *Arquivos e mídia*). Papéis de parede animados não podem
+  ser lidos; nesse caso o launcher usa a imagem parada.
+- **Escolher da galeria:** qualquer foto sua.
+- **Original:** o fundo roxo de vidro.
+- **Usar também no sistema:** aplica a imagem escolhida no celular e na tela de
+  bloqueio.
+
+## Música (Spotify, YouTube Music, Deezer…)
+
+O card de música mostra o que está tocando usando o *acesso às notificações*.
+Como o app não vem da Play Store, no Android 13 ou mais novo essa opção fica
+bloqueada ("configuração restrita") até você liberar. Toque no card de música
+(ou em **Configurações → Controle de música**) e siga os dois passos:
+
+1. **Permitir configurações restritas:** abre *Informações do app*; toque em
+   **⋮** (canto de cima) → **Permitir configurações restritas**.
+2. **Ativar o acesso às notificações:** ligue o Glass Launcher na lista e
+   confirme.
+
+Depois é só dar play no Spotify. Os botões ▶ ⏭ ⏮ do card funcionam mesmo sem
+o acesso.
+
+## Desempenho (120 Hz)
+
+O launcher pede a taxa de atualização mais alta da tela (120 Hz, 144 Hz…).
+Em **Configurações → Desempenho** dá para desligar isso (economiza bateria) e
+ligar **Mostrar FPS**, um contador de quadros no canto da tela para conferir
+no seu celular. O desfoque é calculado uma vez só, quando o papel de parede
+muda, então não pesa enquanto você usa; o efeito mais pesado é o **bloom**, que
+pode ser desligado em *Aparência*.
+
+## Permissões (todas opcionais)
+
+| Permissão | Para quê |
+|---|---|
+| Localização | Clima da cidade onde você está. Sem ela, usa a cidade escolhida nas configurações (padrão: Itapetininga). |
+| Agenda | Próximo evento no relógio e o widget de agenda. |
+| Acesso a notificações | Card de música: ver o que está tocando e controlar Spotify, YouTube Music, Deezer etc. |
+| Acesso a todos os arquivos (Android 13+) ou Armazenamento (8.1 a 12) | Usar o papel de parede do celular por trás do vidro. |
 
 ## Atualizações
 
 Cada alteração enviada ao GitHub dispara o **GitHub Actions**
 (`.github/workflows/build.yml`), que compila um APK assinado e publica uma
 nova versão em **Releases** (1.0.1, 1.0.2, …). Para atualizar, segure o fundo
-da tela → **Baixar atualização** e instale por cima: os apps, o layout e as
-configurações são mantidos, porque todo APK é assinado com a mesma chave.
+da tela → **Configurações → Baixar atualização** e instale por cima: os apps,
+o layout e as configurações são mantidos, porque todo APK é assinado com a
+mesma chave.
 
 ## Para desenvolver
 
 - APK: `./gradlew assembleRelease` → `app/build/outputs/apk/release/`
-- Capturas de tela (Robolectric + Roborazzi, com dados iguais aos da imagem de
-  referência): `./gradlew recordRoborazziDebug` → `app/screenshots/`
+- Testes e capturas de tela (Robolectric + Roborazzi, com dados iguais aos da
+  imagem de referência): `./gradlew recordRoborazziDebug` → `app/screenshots/`.
+  Inclui testes do layout da tela inicial, das cores do papel de parede e dos
+  fluxos do app (menu, adicionar widget, segurar e arrastar para redimensionar).
 - Papel de parede padrão: `python3 tools/wallpaper/generate_wallpaper.py`
   (precisa de `numpy` e `Pillow`)
 - Assinatura: `keystore/glass-launcher.jks` (alias e senhas `glasslauncher`).

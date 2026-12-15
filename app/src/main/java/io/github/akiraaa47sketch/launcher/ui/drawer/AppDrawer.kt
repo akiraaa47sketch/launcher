@@ -58,7 +58,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.close
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.search
 import io.github.akiraaa47sketch.launcher.ui.home.pressable
-import io.github.akiraaa47sketch.launcher.ui.theme.Palette
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
 import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import kotlinx.coroutines.launch
@@ -81,7 +81,11 @@ fun AppDrawer(
     onApp: (AppInfo, AndroidRect?) -> Unit,
     onAppLongPress: (AppInfo) -> Unit,
     onClose: () -> Unit,
+    columns: Int = 4,
+    iconScale: Float = 1f,
+    showLabels: Boolean = true,
 ) {
+    val theme = LocalTheme.current
     var query by remember { mutableStateOf("") }
     val filtered = remember(apps, labels, query) {
         val q = normalize(query.trim())
@@ -169,12 +173,12 @@ fun AppDrawer(
                         .padding(top = 6.dp, bottom = 14.dp)
                         .size(width = 40.dp, height = 4.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(Palette.TextPrimary.copy(alpha = 0.35f)),
+                        .background(theme.textPrimary.copy(alpha = 0.35f)),
                 )
                 if (pickTitle != null) {
                     BasicText(
                         pickTitle,
-                        style = textStyle(16.dp.textSize(), Palette.TextPrimary, FontWeight.Medium),
+                        style = textStyle(16.dp.textSize(), theme.textPrimary, FontWeight.Medium),
                         modifier = Modifier.padding(bottom = 12.dp),
                     )
                 }
@@ -194,7 +198,7 @@ fun AppDrawer(
             }
             val gridState = rememberLazyGridState()
             LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
+                columns = GridCells.Fixed(columns),
                 state = gridState,
                 modifier = Modifier
                     .weight(1f)
@@ -206,10 +210,11 @@ fun AppDrawer(
                     AppTile(
                         app = app,
                         label = labels[app.key] ?: app.label,
-                        tileSize = 60.dp,
+                        tileSize = 60.dp * iconScale * (if (columns > 4) 0.86f else 1f),
                         labelSize = 12.dp.textSize(),
                         labelBaseline = 15.dp,
-                        labelHeight = 30.dp,
+                        labelHeight = if (showLabels) 30.dp else 8.dp,
+                        showLabel = showLabels,
                         onClick = { bounds -> onApp(app, bounds) },
                         onLongClick = { onAppLongPress(app) },
                         modifier = Modifier.padding(top = 6.dp),
@@ -227,6 +232,7 @@ private fun SearchField(
     onGo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val theme = LocalTheme.current
     GlassBox(
         modifier = modifier,
         shape = GlassShape.Pill,
@@ -235,18 +241,18 @@ private fun SearchField(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(18.dp))
-            Glyph(Modifier.size(20.dp)) { search(Palette.Icon) }
+            Glyph(Modifier.size(20.dp)) { search(theme.icon) }
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f)) {
                 if (query.isEmpty()) {
-                    BasicText("Pesquisar apps", style = textStyle(15.dp.textSize(), Palette.TextMuted))
+                    BasicText("Pesquisar apps", style = textStyle(15.dp.textSize(), theme.textMuted))
                 }
                 BasicTextField(
                     value = query,
                     onValueChange = onQuery,
                     singleLine = true,
-                    textStyle = textStyle(15.dp.textSize(), Palette.TextPrimary),
-                    cursorBrush = SolidColor(Palette.VioletLight),
+                    textStyle = textStyle(15.dp.textSize(), theme.textPrimary),
+                    cursorBrush = SolidColor(theme.violetLight),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { onGo() }),
                     modifier = Modifier.fillMaxWidth(),
@@ -259,7 +265,7 @@ private fun SearchField(
                         .pressable(pressedScale = 0.85f) { onQuery("") },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Glyph(Modifier.size(16.dp)) { close(Palette.Icon) }
+                    Glyph(Modifier.size(16.dp)) { close(theme.icon) }
                 }
             }
             Spacer(Modifier.width(8.dp))

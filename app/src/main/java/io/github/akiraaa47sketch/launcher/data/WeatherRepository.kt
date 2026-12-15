@@ -30,6 +30,12 @@ import kotlin.math.roundToInt
 
 enum class WeatherKind { Clear, PartlyCloudy, Cloudy, Fog, Drizzle, Rain, Storm, Snow }
 
+/** The forecast of one day ([date] is yyyy-MM-dd). */
+@Immutable
+data class DayForecast(val date: String, val code: Int, val max: Int, val min: Int) {
+    val kind: WeatherKind get() = Weather.kindOf(code)
+}
+
 @Immutable
 data class Weather(
     val temperature: Int,
@@ -39,6 +45,8 @@ data class Weather(
     val min: Int,
     val city: String,
     val fetchedAt: Long,
+    /** Today and the next days. */
+    val days: List<DayForecast> = emptyList(),
 ) {
     val kind: WeatherKind get() = kindOf(code)
     val description: String get() = describe(code)
@@ -46,14 +54,26 @@ data class Weather(
     fun toJson(): String = JSONObject().apply {
         put("t", temperature); put("c", code); put("d", isDay); put("max", max); put("min", min)
         put("city", city); put("at", fetchedAt)
+        put(
+            "days",
+            org.json.JSONArray(
+                days.map { JSONObject().put("date", it.date).put("c", it.code).put("max", it.max).put("min", it.min) },
+            ),
+        )
     }.toString()
 
     companion object {
         fun fromJson(json: String): Weather? = runCatching {
             val o = JSONObject(json)
+            val days = o.optJSONArray("days")?.let { a ->
+                (0 until a.length()).map { i ->
+                    val d = a.getJSONObject(i)
+                    DayForecast(d.getString("date"), d.getInt("c"), d.getInt("max"), d.getInt("min"))
+                }
+            }.orEmpty()
             Weather(
                 o.getInt("t"), o.getInt("c"), o.getBoolean("d"), o.getInt("max"), o.getInt("min"),
-                o.getString("city"), o.getLong("at"),
+                o.getString("city"), o.getLong("at"), days,
             )
         }.getOrNull()
 
@@ -213,10 +233,24 @@ class WeatherRepository(private val context: Context) {
     private fun fetch(place: Place): Weather {
         val url = "https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}" +
             "&current=temperature_2m,weather_code,is_day" +
-            "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6"
         val o = JSONObject(get(url))
         val current = o.getJSONObject("current")
         val daily = o.getJSONObject("daily")
+        val dates = daily.getJSONArray("time")
+        val codes = daily.optJSONArray("weather_code")
+        val maxes = daily.getJSONArray("temperature_2m_max")
+        val mins = daily.getJSONArray("temperature_2m_min")
+        val days = (0 until dates.length()).mapNotNull { i ->
+            runCatching {
+                DayForecast(
+                    date = dates.getString(i),
+                    code = codes?.getInt(i) ?: 0,
+                    max = maxes.getDouble(i).roundToInt(),
+                    min = mins.getDouble(i).roundToInt(),
+                )
+            }.getOrNull()
+        }
         return Weather(
             temperature = current.getDouble("temperature_2m").roundToInt(),
             code = current.getInt("weather_code"),
@@ -225,6 +259,7 @@ class WeatherRepository(private val context: Context) {
             min = daily.getJSONArray("temperature_2m_min").getDouble(0).roundToInt(),
             city = place.name,
             fetchedAt = System.currentTimeMillis(),
+            days = days,
         )
     }
 

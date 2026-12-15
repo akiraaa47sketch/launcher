@@ -1,0 +1,270 @@
+package io.github.akiraaa47sketch.launcher.ui
+
+import android.os.Build
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.akiraaa47sketch.launcher.BuildConfig
+import io.github.akiraaa47sketch.launcher.data.ColorMode
+import io.github.akiraaa47sketch.launcher.data.LauncherSettings
+import io.github.akiraaa47sketch.launcher.data.SystemWallpaperProblem
+import io.github.akiraaa47sketch.launcher.data.WallpaperSource
+import io.github.akiraaa47sketch.launcher.data.WidgetKind
+import io.github.akiraaa47sketch.launcher.data.WidgetProvider
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassSettings
+import io.github.akiraaa47sketch.launcher.ui.home.PackageIconImage
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.bell
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.calendar
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.check
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.download
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.gear
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.image
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.location
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.note
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.palette
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pencil
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.phone
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pin
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.plus
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.refresh
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.search
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speed
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.widgets
+import io.github.akiraaa47sketch.launcher.ui.sheets.ChoiceChips
+import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSlider
+import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSwitch
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetButton
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetRow
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetSection
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetText
+import io.github.akiraaa47sketch.launcher.ui.sheets.SheetTitle
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
+import io.github.akiraaa47sketch.launcher.ui.theme.Palette
+
+/** The sheets opened from the home screen. */
+enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note }
+
+@Composable
+fun HomeMenuContent(
+    onEdit: () -> Unit,
+    onWidgets: () -> Unit,
+    onWallpaper: () -> Unit,
+    onAppearance: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    SheetTitle("Tela inicial")
+    SheetRow("Editar tela inicial", { pencil(it) }, "Mover, redimensionar e remover widgets", onClick = onEdit)
+    SheetRow("Adicionar widget", { widgets(it) }, "Relógio, clima, agenda, música, apps…", onClick = onWidgets)
+    SheetRow("Papel de parede", { image(it) }, "Do celular, da galeria ou o original", onClick = onWallpaper)
+    SheetRow("Aparência", { palette(it) }, "Vidro, bloom, cores e ícones", onClick = onAppearance)
+    SheetRow("Configurações", { gear(it) }, "Clima, música, 120 Hz e mais", onClick = onSettings)
+}
+
+private fun percent(v: Float) = "${(v * 100).toInt()}%"
+
+/** Sliders of the glass and the look of the apps; changes show right away. */
+@Composable
+fun AppearanceContent(settings: LauncherSettings, update: ((LauncherSettings) -> LauncherSettings) -> Unit) {
+    fun glass(change: (GlassSettings) -> GlassSettings) = update { it.copy(glass = change(it.glass)) }
+    val g = settings.glass
+    SheetTitle("Aparência", "As mudanças aparecem na hora atrás deste painel")
+    SheetSection("Vidro")
+    GlassSlider("Desfoque", g.blur, { v -> glass { it.copy(blur = v) } })
+    GlassSlider("Cor do vidro", g.opacity, { v -> glass { it.copy(opacity = v) } })
+    GlassSlider("Brilho das bordas", g.edges, { v -> glass { it.copy(edges = v) } })
+    GlassSlider("Espessura", g.thickness, { v -> glass { it.copy(thickness = v) } })
+    GlassSlider("Cantos arredondados", g.corners, { v -> glass { it.copy(corners = v) } })
+    GlassSlider("Bloom (brilho em volta)", g.bloom, { v -> glass { it.copy(bloom = v) } }) {
+        if (it < 0.01f) "Desligado" else percent(it)
+    }
+    if (Build.VERSION.SDK_INT < 31 && g.bloom > 0.01f) {
+        SheetText("No Android 11 ou anterior o bloom aparece só em volta do vidro.")
+    }
+    GlassSlider("Escurecer o fundo", g.dim, { v -> glass { it.copy(dim = v) } }) {
+        if (it < 0.01f) "Nada" else percent(it)
+    }
+    SheetSection("Cor")
+    ChoiceChips(
+        options = ColorMode.entries,
+        selected = settings.colorMode,
+        label = { it.title },
+        onSelect = { mode -> update { it.copy(colorMode = mode) } },
+        swatch = { mode -> if (mode == ColorMode.Auto) null else mode.shift(null)(Palette.Violet) },
+    )
+    SheetSection("Apps")
+    GlassSlider("Tamanho dos ícones", settings.iconSize, { v -> update { it.copy(iconSize = v) } }) {
+        "${(80 + 40 * it).toInt()}%"
+    }
+    ChoiceChips(
+        options = listOf(4, 5),
+        selected = settings.columns,
+        label = { "$it colunas" },
+        onSelect = { n -> update { it.copy(columns = n) } },
+    )
+    SheetRow("Nomes dos apps", { search(it) }, trailing = { GlassSwitch(settings.showLabels) }) {
+        update { it.copy(showLabels = !it.showLabels) }
+    }
+    SheetRow("Dock", { home(it) }, "A barra de apps fixa embaixo", trailing = { GlassSwitch(settings.showDock) }) {
+        update { it.copy(showDock = !it.showDock) }
+    }
+    SheetButton("Voltar ao visual original") {
+        update { it.copy(glass = GlassSettings(), colorMode = ColorMode.Auto, iconSize = 0.5f, columns = 4, showLabels = true, showDock = true) }
+    }
+}
+
+@Composable
+fun WallpaperContent(
+    source: WallpaperSource,
+    problem: SystemWallpaperProblem?,
+    onSystem: () -> Unit,
+    onGallery: () -> Unit,
+    onOriginal: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val tick: @Composable () -> Unit = { Tick() }
+    SheetTitle("Papel de parede", "O vidro e as cores se ajustam a qualquer imagem")
+    SheetRow(
+        "Do celular", { phone(it, false) },
+        when {
+            source == WallpaperSource.System && problem != null -> problem.message
+            else -> "O mesmo papel de parede do sistema"
+        },
+        trailing = if (source == WallpaperSource.System && problem == null) tick else null,
+        onClick = onSystem,
+    )
+    SheetRow(
+        "Escolher da galeria", { image(it) }, "Uma foto sua",
+        trailing = if (source == WallpaperSource.Gallery) tick else null,
+        onClick = onGallery,
+    )
+    SheetRow(
+        "Original", { refresh(it) }, "O fundo roxo de vidro",
+        trailing = if (source == WallpaperSource.Original) tick else null,
+        onClick = onOriginal,
+    )
+    if (source != WallpaperSource.System) {
+        SheetRow("Usar também no sistema", { download(it) }, "Aplica esta imagem no celular e na tela de bloqueio", onClick = onApply)
+    }
+}
+
+@Composable
+private fun Tick() {
+    val theme = LocalTheme.current
+    Glyph(Modifier.size(22.dp)) { check(theme.textPrimary) }
+}
+
+@Composable
+fun SettingsContent(
+    settings: LauncherSettings,
+    update: ((LauncherSettings) -> LauncherSettings) -> Unit,
+    useLocation: Boolean,
+    city: String,
+    musicAccess: Boolean,
+    onLocation: () -> Unit,
+    onCity: () -> Unit,
+    onMusic: () -> Unit,
+    onCalendar: () -> Unit,
+    hasCalendar: Boolean,
+    onDefaultHome: () -> Unit,
+    onUpdate: () -> Unit,
+) {
+    SheetTitle("Glass Launcher", "Versão ${BuildConfig.VERSION_NAME}")
+    SheetSection("Desempenho")
+    SheetRow(
+        "Taxa de atualização máxima", { speed(it) },
+        "Usa 120 Hz (ou o máximo da tela) na tela inicial",
+        trailing = { GlassSwitch(settings.highRefresh) },
+    ) { update { it.copy(highRefresh = !it.highRefresh) } }
+    SheetRow(
+        "Mostrar FPS", { info(it) }, "Um contador de quadros no canto da tela",
+        trailing = { GlassSwitch(settings.showFps) },
+    ) { update { it.copy(showFps = !it.showFps) } }
+    SheetSection("Widgets")
+    SheetRow(
+        "Clima pela localização", { location(it) },
+        if (useLocation) "Usando a localização do celular" else "Desligado: usa a cidade escolhida",
+        trailing = { GlassSwitch(useLocation) },
+        onClick = onLocation,
+    )
+    SheetRow("Cidade do clima", { pin(it) }, city, onClick = onCity)
+    SheetRow(
+        "Controle de música", { note(it) },
+        if (musicAccess) "Funcionando: o card mostra o que toca" else "Precisa de permissão: toque para ver como",
+        onClick = onMusic,
+    )
+    SheetRow(
+        "Calendário", { calendar(it) },
+        if (hasCalendar) "Eventos aparecem no relógio e na agenda" else "Toque para permitir",
+        onClick = onCalendar,
+    )
+    SheetSection("Sistema")
+    SheetRow("Tela inicial padrão", { home(it) }, "Escolha o Glass Launcher como padrão", onClick = onDefaultHome)
+    SheetRow("Baixar atualização", { download(it) }, "Abre a página de versões no GitHub", onClick = onUpdate)
+}
+
+/** How to let the music card see Spotify & co., step by step. */
+@Composable
+fun MusicContent(hasAccess: Boolean, onAppInfo: () -> Unit, onAccess: () -> Unit) {
+    SheetTitle(
+        "Controle de música",
+        if (hasAccess) "Tudo certo: o card mostra o que está tocando" else "O card precisa ver as notificações de música",
+    )
+    if (hasAccess) {
+        SheetText("Abra o Spotify (ou outro app de música) e dê play: a música aparece no card.")
+        Spacer(Modifier.height(8.dp))
+        SheetRow("Gerenciar acesso", { bell(it) }, "Acesso às notificações", onClick = onAccess)
+        return
+    }
+    SheetText(
+        "O Android só deixa um app ver o que está tocando com o \"acesso às notificações\". " +
+            "Como o Glass Launcher foi instalado fora da Play Store, o Android pode bloquear essa opção " +
+            "(aparece \"configuração restrita\"). Para liberar:",
+    )
+    SheetRow(
+        "1. Permitir configurações restritas", { info(it) },
+        "Em Informações do app, toque em ⋮ (canto de cima) e em \"Permitir configurações restritas\"",
+        onClick = onAppInfo,
+    )
+    SheetRow(
+        "2. Ativar o acesso às notificações", { bell(it) },
+        "Ligue o Glass Launcher na lista e confirme",
+        onClick = onAccess,
+    )
+    SheetText("Se não aparecer o ⋮ no passo 1, pule direto para o passo 2. Os botões ▶ ⏭ ⏮ do card funcionam mesmo sem o acesso.")
+    Spacer(Modifier.height(8.dp))
+}
+
+/** The widgets that can be added: the launcher's own and the other apps'. */
+@Composable
+fun WidgetPickerContent(
+    providers: List<WidgetProvider>?,
+    onBuiltIn: (WidgetKind) -> Unit,
+    onApps: () -> Unit,
+    onProvider: (WidgetProvider) -> Unit,
+) {
+    SheetTitle("Adicionar widget", "Toque para pôr na tela inicial")
+    SheetSection("Do Glass Launcher")
+    WidgetKind.entries.forEach { kind ->
+        SheetRow(kind.title, { widgets(it) }, kind.description) { onBuiltIn(kind) }
+    }
+    SheetRow("Apps", { plus(it) }, "Uma linha de apps com lugares livres", onClick = onApps)
+    SheetSection("De outros apps")
+    when {
+        providers == null -> SheetText("Carregando…")
+        providers.isEmpty() -> SheetText("Nenhum app instalado oferece widgets.")
+        else -> providers.forEach { provider ->
+            SheetRow(
+                provider.label,
+                { },
+                "${provider.appLabel} · ${provider.minWidth}×${provider.minHeight} dp",
+                leading = { PackageIconImage(provider.packageName, 30.dp) },
+            ) { onProvider(provider) }
+        }
+    }
+}

@@ -257,23 +257,28 @@ class GlassEngine(
 
 @RequiresApi(31)
 private fun bloomEffect(amount: Float, density: Float): RenderEffect {
-    val radius = (3f + 9f * amount) * density
-    val strength = (0.45f + 0.75f * amount).coerceAtMost(1.2f)
-    val blur = android.graphics.RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL)
-    val weaker = android.graphics.RenderEffect.createColorFilterEffect(
+    val radius = (4f + 10f * amount) * density
+    // Only what is bright glows: darker colours are cut, the rest is stretched
+    // back to 0..1, so the glow keeps the colour of the text or icon.
+    val cut = 0.3f
+    val k = 1f / (1f - cut)
+    val offset = -cut * k * 255f
+    val strength = 0.3f + 0.7f * amount
+    val bright = android.graphics.RenderEffect.createColorFilterEffect(
         android.graphics.ColorMatrixColorFilter(
             floatArrayOf(
-                1f, 0f, 0f, 0f, 0f,
-                0f, 1f, 0f, 0f, 0f,
-                0f, 0f, 1f, 0f, 0f,
+                k, 0f, 0f, 0f, offset,
+                0f, k, 0f, 0f, offset,
+                0f, 0f, k, 0f, offset,
                 0f, 0f, 0f, strength, 0f,
             ),
         ),
-        blur,
     )
+    val glow = android.graphics.RenderEffect.createBlurEffect(radius, radius, bright, Shader.TileMode.DECAL)
     val content = android.graphics.RenderEffect.createOffsetEffect(0f, 0f)
+    // screen: the glow lights up what is around and under it without burning it to white
     return android.graphics.RenderEffect
-        .createBlendModeEffect(weaker, content, android.graphics.BlendMode.PLUS)
+        .createBlendModeEffect(glow, content, android.graphics.BlendMode.SCREEN)
         .asComposeRenderEffect()
 }
 
@@ -287,12 +292,14 @@ val LocalGlassEngine = staticCompositionLocalOf { GlassEngine.Empty }
 object GlassImages {
     class Set(val backdrop: Bitmap, val glowLit: Bitmap, val rimLit: Bitmap)
 
-    fun build(blurred: Bitmap, dim: Float, theme: ThemeColors): Set {
+    /** [darken] only darkens the glass (so text stays readable on light wallpapers). */
+    fun build(blurred: Bitmap, dim: Float, theme: ThemeColors, darken: Float = 0f): Set {
         val w = blurred.width
         val h = blurred.height
         val src = IntArray(w * h)
         blurred.getPixels(src, 0, w, 0, 0, w, h)
         val keep = 1f - dim.coerceIn(0f, 0.9f)
+        val glassKeep = 1f - darken.coerceIn(0f, 0.9f)
         val base = IntArray(w * h)
         val glow = IntArray(w * h)
         val rim = IntArray(w * h)
@@ -310,7 +317,7 @@ object GlassImages {
             val g = ((c shr 8) and 0xFF) * keep
             val b = (c and 0xFF) * keep
             val lum = 0.30f * r + 0.59f * g + 0.11f * b
-            base[i] = argb(r, g, b)
+            base[i] = argb(r * glassKeep, g * glassKeep, b * glassKeep)
             glow[i] = argb(1.2f * r + 1.1f * lum + glr, 1.2f * g + 1.1f * lum + glg, 1.2f * b + 1.1f * lum + glb)
             rim[i] = argb(1.05f * r + 1.35f * lum + rlr, 1.05f * g + 1.35f * lum + rlg, 1.05f * b + 1.35f * lum + rlb)
         }
@@ -339,12 +346,13 @@ fun WallpaperBackdrop(
     modifier: Modifier = Modifier,
     settings: GlassSettings = GlassSettings(),
     theme: ThemeColors = ThemeColors(),
+    glassDarkening: Float = 0f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current.density
-    val images = remember(blurred, settings.dim, theme) {
-        blurred?.let { GlassImages.build(it, settings.dim, theme) }
+    val images = remember(blurred, settings.dim, theme, glassDarkening) {
+        blurred?.let { GlassImages.build(it, settings.dim, theme, glassDarkening) }
     }
     val engine = remember(images, rootSize, settings, theme, density) {
         GlassEngine(images?.backdrop, images?.glowLit, images?.rimLit, rootSize, settings, theme, density)

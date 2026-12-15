@@ -12,6 +12,7 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import androidx.annotation.RequiresApi
 import io.github.akiraaa47sketch.launcher.media.MediaListenerService
 
 /** Intents to other apps and system screens, each with fallbacks. */
@@ -108,6 +109,16 @@ object SystemActions {
 
     fun openAppSettings(context: Context) {
         context.tryStart(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+        )
+    }
+
+    /** "All files access", needed to read the phone's wallpaper on Android 13+. */
+    @RequiresApi(30)
+    fun openAllFilesAccess(context: Context) {
+        context.tryStart(
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null)),
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
         )
     }

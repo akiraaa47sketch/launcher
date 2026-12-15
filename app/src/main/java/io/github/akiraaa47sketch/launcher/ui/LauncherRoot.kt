@@ -1,9 +1,12 @@
 package io.github.akiraaa47sketch.launcher.ui
 
 import android.Manifest
+import android.app.Activity
 import android.app.ActivityOptions
 import android.content.pm.PackageManager
+import android.os.Build
 import android.text.format.DateFormat
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,94 +18,137 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.akiraaa47sketch.launcher.BuildConfig
 import io.github.akiraaa47sketch.launcher.LauncherViewModel
 import io.github.akiraaa47sketch.launcher.data.AppInfo
+import io.github.akiraaa47sketch.launcher.data.GlassHostView
 import io.github.akiraaa47sketch.launcher.data.LocalIconSource
 import io.github.akiraaa47sketch.launcher.data.Slot
+import io.github.akiraaa47sketch.launcher.data.WidgetItem
+import io.github.akiraaa47sketch.launcher.data.WidgetProvider
 import io.github.akiraaa47sketch.launcher.ui.drawer.AppDrawer
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.glass.WallpaperBackdrop
+import io.github.akiraaa47sketch.launcher.ui.home.EditActions
+import io.github.akiraaa47sketch.launcher.ui.home.EditState
 import io.github.akiraaa47sketch.launcher.ui.home.HomeActions
 import io.github.akiraaa47sketch.launcher.ui.home.HomeScreen
+import io.github.akiraaa47sketch.launcher.ui.home.HostedContent
 import io.github.akiraaa47sketch.launcher.ui.home.LocalIconVersion
+import io.github.akiraaa47sketch.launcher.ui.home.WidgetData
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.close
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.download
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home as homeGlyph
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.image
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.location
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.note
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pin
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.refresh
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pencil
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.swap
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.trash
 import io.github.akiraaa47sketch.launcher.ui.sheets.AppSheetHeader
 import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSheet
-import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSwitch
 import io.github.akiraaa47sketch.launcher.ui.sheets.SheetRow
 import io.github.akiraaa47sketch.launcher.ui.sheets.SheetTextField
 import io.github.akiraaa47sketch.launcher.ui.sheets.SheetTitle
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
+import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
+import io.github.akiraaa47sketch.launcher.ui.theme.textSize
+import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import io.github.akiraaa47sketch.launcher.util.SystemActions
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import android.graphics.Rect as AndroidRect
 
 private data class AppMenu(val app: AppInfo?, val slot: Slot)
 
+/** Where a new widget goes: below [after] on [page], or where there is room. */
+private data class PickTarget(val page: Int, val after: Long?)
+
 @Composable
 fun LauncherRoot(vm: LauncherViewModel) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
 
     val home by vm.home.collectAsStateWithLifecycle()
     val allApps by vm.apps.apps.collectAsStateWithLifecycle()
     val weather by vm.weather.weather.collectAsStateWithLifecycle()
     val media by vm.media.state.collectAsStateWithLifecycle()
     val calendar by vm.calendar.collectAsStateWithLifecycle()
+    val agenda by vm.agenda.collectAsStateWithLifecycle()
     val wallpaper by vm.wallpapers.wallpaper.collectAsStateWithLifecycle()
+    val systemProblem by vm.wallpapers.systemProblem.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val iconVersion by vm.apps.iconVersion.collectAsStateWithLifecycle()
     val battery by rememberBatteryInfo()
     val now by rememberNow()
     val is24h = remember(now) { DateFormat.is24HourFormat(context) }
+    val hasCalendar = remember(calendar, agenda) { vm.hasCalendarPermission() }
 
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var pickFor by remember { mutableStateOf<Slot?>(null) }
     var menu by remember { mutableStateOf<AppMenu?>(null) }
-    var settingsOpen by remember { mutableStateOf(false) }
-    var cityOpen by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    var edit by remember { mutableStateOf<EditState?>(null) }
+    var noteFor by remember { mutableStateOf<Long?>(null) }
+    var pickTarget by remember { mutableStateOf(PickTarget(0, null)) }
+    var providers by remember { mutableStateOf<List<WidgetProvider>?>(null) }
     var useLocation by remember { mutableStateOf(vm.weather.useLocation) }
+    var wantSystemWallpaper by remember { mutableStateOf(false) }
 
-    val pageCount by rememberUpdatedState(1 + home.pages.size)
+    val pageCount by rememberUpdatedState(home.layout.pages.size.coerceAtLeast(1))
     val pagerState = rememberPagerState { pageCount }
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    val theme = remember(settings.colorMode, wallpaper?.tone) {
+        ThemeColors(settings.colorMode.shift(wallpaper?.tone))
+    }
+
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
     fun hasLocationPermission() =
         context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    // ----------------------------------------------------------- permissions
 
     val firstRunPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -122,7 +168,37 @@ fun LauncherRoot(vm: LauncherViewModel) {
         }
     }
     val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) vm.setWallpaper(uri) { ok -> if (!ok) toast("Não foi possível usar essa imagem") }
+        if (uri != null) vm.setGalleryWallpaper(uri) { ok -> if (!ok) toast("Não foi possível usar essa imagem") }
+    }
+
+    fun useSystemWallpaper() = vm.useSystemWallpaper { ok ->
+        if (!ok) toast(vm.wallpapers.systemProblem.value?.message ?: "Não foi possível ler o papel de parede do celular")
+    }
+
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) useSystemWallpaper() else toast("Sem a permissão o papel de parede do celular não pode ser lido")
+    }
+
+    /** The phone's wallpaper can only be read with a permission (all files access on Android 13+). */
+    fun chooseSystemWallpaper() {
+        when {
+            Build.VERSION.SDK_INT < 27 || vm.wallpapers.canReadSystem() -> useSystemWallpaper()
+            Build.VERSION.SDK_INT < 33 -> storagePermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            else -> {
+                wantSystemWallpaper = true
+                toast("Ative a permissão para o Glass Launcher e volte")
+                SystemActions.openAllFilesAccess(context)
+            }
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        if (wantSystemWallpaper) {
+            wantSystemWallpaper = false
+            if (vm.wallpapers.canReadSystem()) useSystemWallpaper()
+            else toast("Sem a permissão o papel de parede do celular não pode ser lido")
+        }
+        onPauseOrDispose { }
     }
 
     LaunchedEffect(Unit) {
@@ -133,16 +209,70 @@ fun LauncherRoot(vm: LauncherViewModel) {
         }
     }
 
+    // --------------------------------------------------------------- widgets
+
+    val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && activity != null) vm.continueWidget(activity)
+        else vm.finishWidget(false)
+    }
+
+    fun addProvider(provider: WidgetProvider, target: PickTarget) {
+        val intent = vm.beginWidget(provider, target.page, target.after)
+        when {
+            intent != null -> runCatching { bindWidget.launch(intent) }.onFailure {
+                vm.finishWidget(false)
+                toast("Não foi possível adicionar esse widget")
+            }
+            activity != null -> vm.continueWidget(activity)
+            else -> vm.finishWidget(true)
+        }
+    }
+
+    LaunchedEffect(sheet) {
+        if (sheet == Sheet.Widgets) providers = vm.widgetProviders()
+    }
+
+    suspend fun PagerState.showPage(page: Int) {
+        withTimeoutOrNull(1000) { snapshotFlow { pageCount }.first { it > page } }
+        animateScrollToPage(page.coerceAtMost(pageCount - 1))
+    }
+
+    // what was just added is shown selected, ready to be resized or moved
+    LaunchedEffect(Unit) {
+        vm.added.collect { added ->
+            edit = EditState(added.block, added.item)
+            pagerState.showPage(added.page)
+        }
+    }
+
+    // while editing, the page on screen is the one kept even if it gets empty
+    LaunchedEffect(edit != null) {
+        if (edit != null) snapshotFlow { pagerState.settledPage }.collect { vm.editingPage = it }
+    }
+
+    fun startEditing(block: Long? = null, item: Long? = null) {
+        vm.editingPage = pagerState.currentPage
+        edit = EditState(block, item)
+    }
+
+    fun finishEditing() {
+        edit = null
+        vm.finishEditing()
+    }
+
+    // ------------------------------------------------------------- overlays
+
     /** Closes the top-most overlay; false if there was none. */
     fun closeOverlay(): Boolean {
         when {
-            cityOpen -> cityOpen = false
-            settingsOpen -> settingsOpen = false
+            sheet != null -> sheet = null
             menu != null -> menu = null
             drawerOpen -> {
                 drawerOpen = false
                 pickFor = null
             }
+            edit?.block != null -> edit = EditState()
+            edit != null -> finishEditing()
             else -> return false
         }
         focusManager.clearFocus()
@@ -152,11 +282,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
     LaunchedEffect(Unit) {
         vm.homePressed.collect {
             val closedSomething = closeOverlay()
-            cityOpen = false
-            settingsOpen = false
+            sheet = null
             menu = null
             drawerOpen = false
             pickFor = null
+            if (edit != null) finishEditing()
             if (!closedSomething && pagerState.currentPage != 0) pagerState.animateScrollToPage(0)
         }
     }
@@ -172,15 +302,6 @@ fun LauncherRoot(vm: LauncherViewModel) {
             AndroidRect(it).apply { offset(location[0], location[1]) }
         }
         if (!vm.apps.launch(app, screenBounds, options)) toast("Não foi possível abrir ${app.label}")
-    }
-
-    fun place(slot: Slot, app: AppInfo?) {
-        when (slot) {
-            is Slot.Favorite -> vm.setFavorite(slot.index, app)
-            is Slot.Dock -> vm.setDock(slot.index, app)
-            is Slot.Page -> if (app != null) vm.addToHome(app)
-            Slot.Drawer -> Unit
-        }
     }
 
     val actions = remember {
@@ -236,39 +357,126 @@ fun LauncherRoot(vm: LauncherViewModel) {
             }
 
             override fun mediaGrantAccess() {
-                toast("Ative o \"Glass Launcher\" na lista")
-                SystemActions.openNotificationAccess(context)
+                sheet = Sheet.Music
             }
 
             override fun homeMenu() {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                settingsOpen = true
+                sheet = Sheet.HomeMenu
             }
 
             override fun swipeDown() = SystemActions.expandNotifications(context)
+
+            override fun editNote(item: Long) {
+                noteFor = item
+                sheet = Sheet.Note
+            }
+
+            override fun widgetLongPress(block: Long, item: Long?) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                startEditing(block, item)
+            }
         }
     }
 
+    val editActions = remember {
+        object : EditActions {
+            override fun select(block: Long?, item: Long?) {
+                edit = EditState(block, item)
+            }
+
+            override fun rowHeight(block: Long, height: Float) = vm.setRowHeight(block, height)
+            override fun split(block: Long, index: Int, fraction: Float) = vm.setSplit(block, index, fraction)
+            override fun moveBlock(block: Long, delta: Int) = vm.moveBlock(block, delta)
+            override fun moveItem(item: Long, delta: Int) = vm.moveItem(item, delta)
+
+            override fun joinUp(item: Long) {
+                vm.joinUp(item)
+                vm.layout?.rowOfItem(item)?.let { edit = EditState(it.id, item) }
+            }
+
+            override fun splitOut(item: Long) {
+                vm.splitOut(item)
+                vm.layout?.rowOfItem(item)?.let { edit = EditState(it.id, item) }
+            }
+
+            override fun toPage(block: Long, page: Int) {
+                vm.moveToPage(block, page)
+                val target = vm.layout?.pageOf(block)?.takeIf { it >= 0 } ?: return
+                vm.editingPage = target
+                scope.launch { pagerState.showPage(target) }
+            }
+
+            override fun remove(block: Long, item: Long?) {
+                vm.remove(block, item)
+                edit = EditState()
+            }
+
+            override fun editNote(item: Long) = actions.editNote(item)
+            override fun toggleGlass(item: Long) = vm.toggleGlass(item)
+
+            override fun addWidget(page: Int, after: Long?) {
+                pickTarget = PickTarget(page, after)
+                sheet = Sheet.Widgets
+            }
+
+            override fun addPage() {
+                val page = vm.addPage()
+                edit = EditState()
+                scope.launch { pagerState.showPage(page) }
+            }
+
+            override fun wallpaper() {
+                sheet = Sheet.Wallpaper
+            }
+
+            override fun done() = finishEditing()
+        }
+    }
+
+    val hosted: HostedContent = remember {
+        { item, modifier -> HostedWidget(vm, item, modifier) }
+    }
+
     val mediaSourceLabel = media.packageName?.let { pkg -> allApps.firstOrNull { it.packageName == pkg }?.label }
+    val data = WidgetData(
+        now = now,
+        is24h = is24h,
+        calendar = calendar,
+        agenda = agenda,
+        hasCalendar = hasCalendar,
+        weather = weather,
+        battery = battery,
+        media = media,
+        mediaSourceLabel = mediaSourceLabel,
+    )
+    // the sheet shown last (its look is kept while it slides away)
+    val lastSheet = remember { arrayOfNulls<Sheet>(1) }
+    if (sheet != null) lastSheet[0] = sheet
 
     CompositionLocalProvider(
         LocalIconSource provides vm.icons,
         LocalIconVersion provides iconVersion,
     ) {
-        WallpaperBackdrop(sharp = wallpaper?.sharp, blurred = wallpaper?.blurred?.asAndroidBitmap()) {
+        WallpaperBackdrop(
+            sharp = wallpaper?.sharp,
+            blurred = wallpaper?.blurred,
+            settings = settings.glass,
+            theme = theme,
+            glassDarkening = wallpaper?.tone?.glassDarkening ?: 0f,
+        ) {
             HomeScreen(
-                apps = home,
-                now = now,
-                is24h = is24h,
-                calendar = calendar,
-                weather = weather,
-                battery = battery,
-                media = media,
-                mediaSourceLabel = mediaSourceLabel,
+                model = home,
+                data = data,
+                settings = settings,
                 pagerState = pagerState,
                 topInset = topInset,
                 bottomInset = bottomInset,
                 actions = actions,
+                edit = edit,
+                editActions = editActions,
+                hosted = hosted,
+                onCapacity = { vm.pageCapacity = it },
             )
 
             AnimatedVisibility(
@@ -278,14 +486,14 @@ fun LauncherRoot(vm: LauncherViewModel) {
             ) {
                 AppDrawer(
                     apps = allApps,
-                    labels = home.labels,
+                    labels = home.layout.labels,
                     topInset = topInset,
                     bottomInset = bottomInset,
                     pickTitle = if (pickFor != null) "Escolha um app" else null,
                     onApp = { app, bounds ->
                         val slot = pickFor
                         if (slot != null) {
-                            place(slot, app)
+                            vm.place(slot, app)
                             pickFor = null
                         } else {
                             launch(app, bounds)
@@ -302,6 +510,17 @@ fun LauncherRoot(vm: LauncherViewModel) {
                         drawerOpen = false
                         pickFor = null
                     },
+                    columns = settings.columns,
+                    iconScale = settings.iconScale,
+                    showLabels = settings.showLabels,
+                )
+            }
+
+            if (settings.showFps) {
+                FpsMeter(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = topInset + 2.dp, end = 10.dp),
                 )
             }
 
@@ -309,23 +528,23 @@ fun LauncherRoot(vm: LauncherViewModel) {
                 val app = current.app
                 if (app != null) AppSheetHeader(app, home.label(app)) else SheetTitle("Espaço livre")
                 when (val slot = current.slot) {
-                    is Slot.Favorite, is Slot.Dock -> {
+                    is Slot.Grid, is Slot.Dock -> {
                         SheetRow(if (app != null) "Trocar app" else "Escolher app", { swap(it) }) {
                             menu = null
                             pickFor = slot
                             drawerOpen = true
                         }
-                        if (app != null) {
-                            SheetRow("Remover daqui", { close(it) }) {
+                        if (app != null || (slot is Slot.Grid && slot.fixed)) {
+                            SheetRow(if (app != null) "Remover daqui" else "Tirar este espaço", { close(it) }) {
                                 menu = null
-                                place(slot, null)
+                                if (app == null && slot is Slot.Grid) vm.removeGridSlot(slot) else vm.place(slot, null)
                             }
                         }
-                    }
-                    is Slot.Page -> if (app != null) {
-                        SheetRow("Remover da tela inicial", { close(it) }) {
-                            menu = null
-                            vm.removeFromPage(slot.page, app)
+                        if (slot is Slot.Grid) {
+                            SheetRow("Editar tela inicial", { pencil(it) }) {
+                                menu = null
+                                startEditing(slot.block)
+                            }
                         }
                     }
                     Slot.Drawer -> if (app != null) {
@@ -349,68 +568,175 @@ fun LauncherRoot(vm: LauncherViewModel) {
                 }
             }
 
-            GlassSheet(value = if (settingsOpen) Unit else null, onDismiss = { settingsOpen = false }, bottomInset = bottomInset) {
-                SheetTitle("Glass Launcher", "Versão ${BuildConfig.VERSION_NAME}")
-                SheetRow("Escolher papel de parede", { image(it) }, "Uma foto da sua galeria") {
-                    settingsOpen = false
-                    wallpaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }
-                if (vm.wallpapers.hasCustom) {
-                    SheetRow("Papel de parede original", { refresh(it) }, "Volta ao fundo roxo de vidro") {
-                        settingsOpen = false
-                        vm.resetWallpaper()
-                    }
-                }
-                SheetRow("Aplicar na tela de bloqueio", { homeGlyph(it) }, "Usa este fundo também no sistema") {
-                    vm.applyWallpaperToSystem { ok ->
-                        toast(if (ok) "Papel de parede aplicado" else "Não foi possível aplicar")
-                    }
-                }
-                SheetRow(
-                    "Clima pela localização", { location(it) },
-                    if (useLocation) "Usando a localização do celular" else "Desligado: usa a cidade escolhida",
-                    trailing = { GlassSwitch(useLocation) },
-                ) {
-                    if (!useLocation && !hasLocationPermission()) {
-                        locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    } else {
-                        useLocation = !useLocation
-                        vm.setUseLocation(useLocation)
-                    }
-                }
-                SheetRow("Cidade do clima", { pin(it) }, vm.weather.city) {
-                    settingsOpen = false
-                    cityOpen = true
-                }
-                SheetRow(
-                    "Controle de música", { note(it) },
-                    if (media.hasAccess) "Acesso às notificações ativado" else "Permitir acesso às notificações",
-                ) {
-                    SystemActions.openNotificationAccess(context)
-                }
-                SheetRow("Tela inicial padrão", { homeGlyph(it) }, "Escolha o Glass Launcher como padrão") {
-                    settingsOpen = false
-                    SystemActions.openHomeSettings(context)
-                }
-                SheetRow("Baixar atualização", { download(it) }, "Abre a página de versões no GitHub") {
-                    settingsOpen = false
-                    SystemActions.openUrl(context, SystemActions.RELEASES_URL)
-                }
-            }
+            val appearance = lastSheet[0] == Sheet.Appearance
+            GlassSheet(
+                value = sheet,
+                onDismiss = { sheet = null },
+                bottomInset = bottomInset,
+                // the home screen stays visible behind the appearance sliders
+                scrim = if (appearance) 0.15f else 1f,
+                maxHeight = if (appearance) 0.56f else 0.88f,
+            ) { current ->
+                when (current) {
+                    Sheet.HomeMenu -> HomeMenuContent(
+                        onEdit = {
+                            sheet = null
+                            startEditing()
+                        },
+                        onWidgets = {
+                            pickTarget = PickTarget(pagerState.currentPage, null)
+                            sheet = Sheet.Widgets
+                        },
+                        onWallpaper = { sheet = Sheet.Wallpaper },
+                        onAppearance = { sheet = Sheet.Appearance },
+                        onSettings = { sheet = Sheet.Settings },
+                    )
 
-            GlassSheet(value = if (cityOpen) Unit else null, onDismiss = { cityOpen = false }, bottomInset = bottomInset) {
-                SheetTitle("Cidade do clima", "Usada quando o clima não segue a localização")
-                SheetTextField(
-                    initial = vm.weather.city,
-                    placeholder = "Ex.: Itapetininga",
-                    buttonText = "Salvar",
-                ) { text ->
-                    vm.setWeatherCity(text)
-                    useLocation = false
-                    cityOpen = false
-                    focusManager.clearFocus()
+                    Sheet.Appearance -> AppearanceContent(settings, vm::updateSettings)
+
+                    Sheet.Wallpaper -> WallpaperContent(
+                        source = remember(wallpaper, systemProblem) { vm.wallpapers.source },
+                        problem = systemProblem,
+                        onSystem = {
+                            sheet = null
+                            chooseSystemWallpaper()
+                        },
+                        onGallery = {
+                            sheet = null
+                            wallpaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onOriginal = {
+                            sheet = null
+                            vm.useOriginalWallpaper()
+                        },
+                        onApply = {
+                            sheet = null
+                            vm.applyWallpaperToSystem { ok ->
+                                toast(if (ok) "Papel de parede aplicado no celular" else "Não foi possível aplicar")
+                            }
+                        },
+                    )
+
+                    Sheet.Settings -> SettingsContent(
+                        settings = settings,
+                        update = vm::updateSettings,
+                        useLocation = useLocation,
+                        city = vm.weather.city,
+                        musicAccess = media.hasAccess,
+                        hasCalendar = hasCalendar,
+                        onLocation = {
+                            if (!useLocation && !hasLocationPermission()) {
+                                locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            } else {
+                                useLocation = !useLocation
+                                vm.setUseLocation(useLocation)
+                            }
+                        },
+                        onCity = { sheet = Sheet.City },
+                        onMusic = { sheet = Sheet.Music },
+                        onCalendar = {
+                            if (hasCalendar) SystemActions.openCalendar(context)
+                            else calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                        },
+                        onDefaultHome = {
+                            sheet = null
+                            SystemActions.openHomeSettings(context)
+                        },
+                        onUpdate = {
+                            sheet = null
+                            SystemActions.openUrl(context, SystemActions.RELEASES_URL)
+                        },
+                    )
+
+                    Sheet.Music -> MusicContent(
+                        hasAccess = media.hasAccess,
+                        onAppInfo = { SystemActions.openAppSettings(context) },
+                        onAccess = { SystemActions.openNotificationAccess(context) },
+                    )
+
+                    Sheet.City -> {
+                        SheetTitle("Cidade do clima", "Usada quando o clima não segue a localização")
+                        SheetTextField(
+                            initial = vm.weather.city,
+                            placeholder = "Ex.: Itapetininga",
+                            buttonText = "Salvar",
+                        ) { text ->
+                            vm.setWeatherCity(text)
+                            useLocation = false
+                            sheet = null
+                            focusManager.clearFocus()
+                        }
+                    }
+
+                    Sheet.Widgets -> WidgetPickerContent(
+                        providers = providers,
+                        onBuiltIn = { kind ->
+                            sheet = null
+                            vm.addBuiltIn(kind, pickTarget.page, pickTarget.after)
+                        },
+                        onApps = {
+                            sheet = null
+                            vm.addAppGrid(pickTarget.page, pickTarget.after)
+                        },
+                        onProvider = { provider ->
+                            sheet = null
+                            addProvider(provider, pickTarget)
+                        },
+                    )
+
+                    Sheet.Note -> {
+                        val id = noteFor
+                        val text = (id?.let(home.layout::item) as? WidgetItem.BuiltIn)?.text.orEmpty()
+                        SheetTitle("Nota")
+                        key(id) {
+                            SheetTextField(
+                                initial = text,
+                                placeholder = "Escreva aqui…",
+                                buttonText = "Salvar",
+                                singleLine = false,
+                            ) { value ->
+                                if (id != null) vm.setNote(id, value.trim())
+                                sheet = null
+                                focusManager.clearFocus()
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/** Another app's widget, on glass (or as it is). */
+@Composable
+private fun HostedWidget(vm: LauncherViewModel, item: WidgetItem.Hosted, modifier: Modifier) {
+    val available = remember(item.appWidgetId) { vm.widgets.info(item.appWidgetId) != null }
+    val density = LocalDensity.current
+    val content: @Composable () -> Unit = {
+        if (!available) {
+            val theme = LocalTheme.current
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                BasicText("Widget indisponível", style = textStyle(13.dp.textSize(), theme.textMuted))
+            }
+        } else {
+            val holder = remember { arrayOfNulls<GlassHostView>(1) }
+            key(item.appWidgetId) {
+                AndroidView(
+                    factory = { ctx ->
+                        vm.widgets.createView(ctx, item.appWidgetId)?.also { holder[0] = it } ?: FrameLayout(ctx)
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { size ->
+                            with(density) { holder[0]?.setSizeDp(size.width.toDp().value, size.height.toDp().value) }
+                        },
+                )
+            }
+        }
+    }
+    if (item.glass) {
+        GlassBox(modifier, shape = GlassShape(24.dp), style = GlassStyle.Card, bloom = false) { content() }
+    } else {
+        Box(modifier) { content() }
     }
 }

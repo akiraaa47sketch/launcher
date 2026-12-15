@@ -394,4 +394,122 @@ object Glyphs {
             Offset(1.5f, 12f) to Offset(4.5f, 12f), Offset(19.5f, 12f) to Offset(22.5f, 12f),
         )) drawLine(color, a * u, b * u, 1.9f * u, StrokeCap.Round)
     }
+
+    private fun stroke(u: Float) = Stroke(1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    fun DrawScope.pencil(color: Color) = grid24 { u ->
+        val p = Path().apply {
+            moveTo(4f * u, 20f * u); lineTo(4.6f * u, 15.6f * u); lineTo(15.4f * u, 4.8f * u)
+            lineTo(19.2f * u, 8.6f * u); lineTo(8.4f * u, 19.4f * u); close()
+            moveTo(13f * u, 7.2f * u); lineTo(16.8f * u, 11f * u)
+        }
+        drawPath(p, color, style = stroke(u))
+    }
+
+    fun DrawScope.widgets(color: Color) = grid24 { u ->
+        val st = stroke(u)
+        drawRoundRect(color, Offset(3.5f * u, 3.5f * u), Size(7.5f * u, 7.5f * u), CornerRadius(2f * u), style = st)
+        drawRoundRect(color, Offset(3.5f * u, 13f * u), Size(7.5f * u, 7.5f * u), CornerRadius(2f * u), style = st)
+        drawRoundRect(color, Offset(13f * u, 13f * u), Size(7.5f * u, 7.5f * u), CornerRadius(2f * u), style = st)
+        drawLine(color, Offset(16.75f * u, 3.5f * u), Offset(16.75f * u, 11f * u), 1.9f * u, StrokeCap.Round)
+        drawLine(color, Offset(13f * u, 7.25f * u), Offset(20.5f * u, 7.25f * u), 1.9f * u, StrokeCap.Round)
+    }
+
+    fun DrawScope.gear(color: Color) = grid24 { u ->
+        val c = Offset(12f * u, 12f * u)
+        drawCircle(color, 3f * u, c, style = stroke(u))
+        drawCircle(color, 6.6f * u, c, style = stroke(u))
+        for (i in 0 until 8) {
+            val a = Math.toRadians(i * 45.0)
+            val dir = Offset(kotlin.math.cos(a).toFloat(), kotlin.math.sin(a).toFloat())
+            drawLine(color, c + dir * (6.6f * u), c + dir * (9.4f * u), 2.6f * u, StrokeCap.Round)
+        }
+    }
+
+    fun DrawScope.palette(color: Color) = grid24 { u ->
+        val p = Path().apply {
+            moveTo(12f * u, 3.5f * u)
+            cubicTo(6.8f * u, 3.5f * u, 3.5f * u, 7.4f * u, 3.5f * u, 12f * u)
+            cubicTo(3.5f * u, 16.8f * u, 7.2f * u, 20.5f * u, 12f * u, 20.5f * u)
+            cubicTo(13.4f * u, 20.5f * u, 13.8f * u, 19.4f * u, 13.2f * u, 18.3f * u)
+            cubicTo(12.5f * u, 17f * u, 13.3f * u, 15.6f * u, 14.8f * u, 15.6f * u)
+            lineTo(16.6f * u, 15.6f * u)
+            cubicTo(18.9f * u, 15.6f * u, 20.5f * u, 14f * u, 20.5f * u, 11.6f * u)
+            cubicTo(20.5f * u, 7.1f * u, 16.8f * u, 3.5f * u, 12f * u, 3.5f * u)
+            close()
+        }
+        drawPath(p, color, style = stroke(u))
+        drawCircle(color, 1.4f * u, Offset(8f * u, 11.5f * u))
+        drawCircle(color, 1.4f * u, Offset(10.5f * u, 7.6f * u))
+        drawCircle(color, 1.4f * u, Offset(15f * u, 8.2f * u))
+    }
+
+    fun DrawScope.check(color: Color) = grid24 { u ->
+        drawPath(
+            Path().apply { moveTo(5f * u, 12.5f * u); lineTo(10f * u, 17.5f * u); lineTo(19.5f * u, 7f * u) },
+            color, style = Stroke(2.3f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+    fun DrawScope.chevronLeft(color: Color) = grid24 { u ->
+        drawPath(
+            Path().apply { moveTo(15f * u, 5f * u); lineTo(8f * u, 12f * u); lineTo(15f * u, 19f * u) },
+            color, style = Stroke(2.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+    fun DrawScope.chevronRight(color: Color) = grid24 { u ->
+        drawPath(
+            Path().apply { moveTo(9f * u, 5f * u); lineTo(16f * u, 12f * u); lineTo(9f * u, 19f * u) },
+            color, style = Stroke(2.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+    fun DrawScope.chevronUp(color: Color) = grid24 { u ->
+        drawPath(
+            Path().apply { moveTo(5f * u, 15f * u); lineTo(12f * u, 8f * u); lineTo(19f * u, 15f * u) },
+            color, style = Stroke(2.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+    fun DrawScope.chevronDown(color: Color) = grid24 { u ->
+        drawPath(
+            Path().apply { moveTo(5f * u, 9f * u); lineTo(12f * u, 16f * u); lineTo(19f * u, 9f * u) },
+            color, style = Stroke(2.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+    /** Two blocks joining side by side. */
+    fun DrawScope.join(color: Color) = grid24 { u ->
+        val st = stroke(u)
+        drawRoundRect(color, Offset(2.5f * u, 6f * u), Size(8f * u, 12f * u), CornerRadius(2f * u), style = st)
+        drawRoundRect(color, Offset(13.5f * u, 6f * u), Size(8f * u, 12f * u), CornerRadius(2f * u), style = st)
+    }
+
+    /** Two blocks one above the other. */
+    fun DrawScope.split(color: Color) = grid24 { u ->
+        val st = stroke(u)
+        drawRoundRect(color, Offset(4f * u, 2.5f * u), Size(16f * u, 8f * u), CornerRadius(2f * u), style = st)
+        drawRoundRect(color, Offset(4f * u, 13.5f * u), Size(16f * u, 8f * u), CornerRadius(2f * u), style = st)
+    }
+
+    fun DrawScope.speed(color: Color) = grid24 { u ->
+        drawArc(color, 150f, 240f, false, Offset(3.5f * u, 4.5f * u), Size(17f * u, 17f * u), style = stroke(u))
+        drawLine(color, Offset(12f * u, 13f * u), Offset(16.5f * u, 8.5f * u), 2.2f * u, StrokeCap.Round)
+        drawCircle(color, 1.6f * u, Offset(12f * u, 13f * u))
+    }
+
+    fun DrawScope.page(color: Color) = grid24 { u ->
+        drawRoundRect(color, Offset(5f * u, 3f * u), Size(14f * u, 18f * u), CornerRadius(2.5f * u), style = stroke(u))
+        drawLine(color, Offset(12f * u, 9f * u), Offset(12f * u, 15f * u), 1.9f * u, StrokeCap.Round)
+        drawLine(color, Offset(9f * u, 12f * u), Offset(15f * u, 12f * u), 1.9f * u, StrokeCap.Round)
+    }
+
+    /** A pane of glass with two glints; crossed out when [on] is false. */
+    fun DrawScope.glass(color: Color, on: Boolean = true) = grid24 { u ->
+        drawRoundRect(color, Offset(4f * u, 4f * u), Size(16f * u, 16f * u), CornerRadius(4.5f * u), style = stroke(u))
+        drawLine(color, Offset(8f * u, 12.5f * u), Offset(12.5f * u, 8f * u), 1.7f * u, StrokeCap.Round)
+        drawLine(color, Offset(9.5f * u, 15.5f * u), Offset(15.5f * u, 9.5f * u), 1.7f * u, StrokeCap.Round)
+        if (!on) drawLine(color, Offset(3f * u, 3f * u), Offset(21f * u, 21f * u), 2f * u, StrokeCap.Round)
+    }
 }

@@ -44,6 +44,8 @@ data class MediaState(
     val speed: Float = 1f,
     val packageName: String? = null,
     val shuffle: Boolean = false,
+    /** Nothing is playing: title, artist and art are those of the last song played. */
+    val remembered: Boolean = false,
 ) {
     fun positionAt(elapsedRealtime: Long): Long {
         if (!isPlaying || updatedAt == 0L) return position
@@ -71,7 +73,75 @@ class MediaRepository(private val context: Context) {
         get() = prefs.getString("last_package", null)
         set(value) = prefs.edit().putString("last_package", value).apply()
 
-    private val _state = MutableStateFlow(MediaState(packageName = lastPackage))
+    private val artFile = java.io.File(context.filesDir, "media_last_art.png")
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var rememberedArt: ImageBitmap? = null
+    private var savedTrack: String? = null
+    private var uriArt: Pair<String, Bitmap?>? = null
+
+    /** The card when nothing plays: the last song, so ▶ can bring it back. */
+    private fun idleState(hasAccess: Boolean): MediaState {
+        val title = prefs.getString("last_title", null)
+        if (title.isNullOrEmpty()) return MediaState(hasAccess = hasAccess, packageName = lastPackage)
+        if (rememberedArt == null && artFile.exists()) {
+            rememberedArt = runCatching { android.graphics.BitmapFactory.decodeFile(artFile.path)?.asImageBitmap() }.getOrNull()
+        }
+        return MediaState(
+            hasAccess = hasAccess,
+            title = title,
+            artist = prefs.getString("last_artist", "") ?: "",
+            art = rememberedArt,
+            packageName = lastPackage,
+            remembered = true,
+        )
+    }
+
+    /** Keeps the song that plays, to show it after the player is closed. */
+    private fun remember(pkg: String?, title: String, artist: String, art: Bitmap?) {
+        if (title.isEmpty()) return
+        val track = "$pkg|$title|$artist|${art?.generationId}"
+        if (track == savedTrack) return
+        savedTrack = track
+        prefs.edit().putString("last_title", title).putString("last_artist", artist).apply()
+        val thumb = art?.let { runCatching { Bitmap.createScaledBitmap(it, 160, 160 * it.height / it.width.coerceAtLeast(1), true) }.getOrNull() }
+        rememberedArt = thumb?.asImageBitmap()
+        io.execute {
+            runCatching {
+                if (thumb == null) artFile.delete()
+                else java.io.FileOutputStream(artFile).use { thumb.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+    }
+
+    /** Players that only give a link to the cover: it is read in the background. */
+    private fun artFromUri(meta: MediaMetadataCompat?): Bitmap? {
+        val uri = listOf(
+            MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI,
+            MediaMetadataCompat.METADATA_KEY_ART_URI,
+            MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI,
+        ).firstNotNullOfOrNull { key -> meta?.getString(key)?.takeIf { it.isNotEmpty() } } ?: return null
+        uriArt?.let { (loaded, bitmap) -> if (loaded == uri) return bitmap }
+        uriArt = uri to null
+        io.execute {
+            val bitmap = runCatching {
+                context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { stream ->
+                    val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = 1 }
+                    android.graphics.BitmapFactory.decodeStream(stream, null, options)
+                }
+            }.getOrNull()
+            if (bitmap != null) {
+                handler.post {
+                    if (uriArt?.first == uri) {
+                        uriArt = uri to bitmap
+                        publish()
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private val _state = MutableStateFlow(idleState(hasAccess = false))
     val state: StateFlow<MediaState> = _state.asStateFlow()
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { select(it) }
@@ -92,7 +162,7 @@ class MediaRepository(private val context: Context) {
     fun start() {
         if (!hasAccess()) {
             stop()
-            _state.value = MediaState(hasAccess = false, packageName = lastPackage)
+            _state.value = idleState(hasAccess = false)
             return
         }
         if (!listening) {
@@ -100,7 +170,7 @@ class MediaRepository(private val context: Context) {
                 sessionManager.addOnActiveSessionsChangedListener(sessionsListener, listener, handler)
                 listening = true
             } catch (e: SecurityException) {
-                _state.value = MediaState(hasAccess = false, packageName = lastPackage)
+                _state.value = idleState(hasAccess = false)
                 return
             }
         }
@@ -129,7 +199,7 @@ class MediaRepository(private val context: Context) {
             ?: sessions?.firstOrNull()
         if (chosen == null) {
             detach()
-            _state.value = MediaState(hasAccess = true, packageName = lastPackage)
+            _state.value = idleState(hasAccess = true)
             return
         }
         if (controller?.sessionToken?.token == chosen.sessionToken) {
@@ -158,6 +228,7 @@ class MediaRepository(private val context: Context) {
         val bitmap = meta?.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART)
             ?: meta?.getBitmap(MediaMetadataCompat.METADATA_KEY_ART)
             ?: meta?.getBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON)
+            ?: artFromUri(meta)
         if (bitmap !== lastBitmap) {
             lastBitmap = bitmap
             lastArt = bitmap?.let { runCatching { it.asImageBitmap() }.getOrNull() }
@@ -170,6 +241,11 @@ class MediaRepository(private val context: Context) {
         val playing = playback?.state == PlaybackStateCompat.STATE_PLAYING ||
             playback?.state == PlaybackStateCompat.STATE_BUFFERING
         val shuffle = runCatching { c.shuffleMode }.getOrDefault(PlaybackStateCompat.SHUFFLE_MODE_NONE)
+        if (title.isEmpty() && !playing) {
+            _state.value = idleState(hasAccess = true)
+            return
+        }
+        remember(c.packageName, title, artist, bitmap)
         _state.value = MediaState(
             hasAccess = true,
             active = title.isNotEmpty() || playing,

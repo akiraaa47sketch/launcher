@@ -70,7 +70,8 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.shuffle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.skipNext
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.skipPrevious
 import io.github.akiraaa47sketch.launcher.ui.icons.WeatherArt
-import io.github.akiraaa47sketch.launcher.ui.theme.Palette
+import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
+import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import io.github.akiraaa47sketch.launcher.ui.theme.Roboto
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
 import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
@@ -83,13 +84,13 @@ import java.util.Locale
 /**
  * Layout units. All sizes are written in the dp of the reference screenshot
  * (a 411 x 914 dp phone) and scaled to the real screen: [ux] horizontally,
- * [uy] vertically and for sizes.
+ * [uy] vertically and [us] for sizes (and distances that follow them).
  */
 @Immutable
-data class Metrics(val ux: Float, val uy: Float) {
+data class Metrics(val ux: Float, val uy: Float, val us: Float = uy) {
     fun x(v: Float): Dp = (v * ux).dp
     fun y(v: Float): Dp = (v * uy).dp
-    fun s(v: Float): Dp = (v * uy).dp
+    fun s(v: Float): Dp = (v * us).dp
 }
 
 val LocalMetrics = staticCompositionLocalOf { Metrics(1f, 1f) }
@@ -120,21 +121,19 @@ fun calendarText(state: CalendarState): String = when (state) {
 }
 
 @OptIn(ExperimentalTextApi::class)
-private fun gradientStyle(size: androidx.compose.ui.unit.TextUnit, weight: FontWeight, colors: List<Color>) =
+internal fun gradientStyle(size: androidx.compose.ui.unit.TextUnit, weight: FontWeight, theme: ThemeColors) =
     TextStyle(
-        brush = Brush.linearGradient(colors),
+        brush = Brush.linearGradient(theme.bigDigits),
         fontFamily = Roboto,
         fontWeight = weight,
         fontSize = size,
         letterSpacing = (-0.03).em,
-        shadow = Shadow(Color(0x66140728), Offset(0f, 3f), 10f),
+        shadow = Shadow(theme.digitShadow, Offset(0f, 3f), 10f),
     )
-
-private val BigDigits = listOf(Color(0xFFFDFBFF), Color(0xFFE6DAFC), Color(0xFFC2A9F1))
 
 /** Places a text so its first baseline is [baseline] below the top of the parent. */
 @Composable
-private fun BoxScope.TextAt(
+internal fun BoxScope.TextAt(
     text: String,
     style: TextStyle,
     start: Dp,
@@ -166,22 +165,23 @@ fun ClockWidget(
     modifier: Modifier = Modifier,
 ) {
     val m = LocalMetrics.current
+    val theme = LocalTheme.current
     val texts = remember(now / 60_000L, is24h) { clockTexts(now, is24h) }
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClock),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
-        TextAt(texts.weekday, textStyle(m.s(15.6f).textSize(), Palette.TextSecondary), m.x(29.3f), m.y(46.8f))
-        TextAt(texts.time, gradientStyle(m.s(61.6f).textSize(), FontWeight.Medium, BigDigits), m.x(27.6f), m.y(107f))
-        TextAt(texts.date, textStyle(m.s(11.9f).textSize(), Palette.TextPrimary), m.x(29.3f), m.y(132f))
+        TextAt(texts.weekday, textStyle(m.s(15.6f).textSize(), theme.textSecondary), m.s(29.3f), m.y(46.8f))
+        TextAt(texts.time, gradientStyle(m.s(61.6f).textSize(), FontWeight.Medium, theme), m.s(27.6f), m.y(107f))
+        TextAt(texts.date, textStyle(m.s(11.9f).textSize(), theme.textPrimary), m.s(29.3f), m.y(132f))
         Box(
             Modifier
-                .padding(start = m.x(20.8f), top = m.y(149.6f))
+                .padding(start = m.s(20.8f), top = m.y(149.6f))
                 .width(m.x(136f))
                 .height(1.dp)
                 .background(
-                    Brush.horizontalGradient(listOf(Palette.Divider, Palette.Divider, Palette.Divider.copy(alpha = 0.1f))),
+                    Brush.horizontalGradient(listOf(theme.divider, theme.divider, theme.divider.copy(alpha = 0.1f))),
                 ),
         )
         Box(
@@ -193,12 +193,12 @@ fun ClockWidget(
         ) {
             Glyph(
                 Modifier
-                    .padding(start = m.x(20f), top = m.y(7.4f))
+                    .padding(start = m.s(20f), top = m.y(7.4f))
                     .size(m.s(20.6f)),
-            ) { calendar(Palette.Icon) }
+            ) { calendar(theme.icon) }
             TextAt(
-                calendarText(calendar), textStyle(m.s(11.9f).textSize(), Palette.TextSecondary),
-                start = m.x(49.6f), baseline = m.y(22.6f), end = m.x(10f),
+                calendarText(calendar), textStyle(m.s(11.9f).textSize(), theme.textSecondary),
+                start = m.s(49.6f), baseline = m.y(22.6f), end = m.x(10f),
             )
         }
     }
@@ -209,6 +209,7 @@ fun ClockWidget(
 @Composable
 fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
+    val theme = LocalTheme.current
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.98f, onClick = onClick),
         shape = GlassShape(m.s(28f)),
@@ -219,49 +220,49 @@ fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = M
             isDay = weather?.isDay ?: false,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = m.y(24f), end = m.x(13f))
+                .padding(top = m.y(24f), end = m.s(13f))
                 .size(m.s(74f), m.s(57f)),
         )
         TextAt(
             weather?.let { "${it.temperature}°" } ?: "--°",
-            gradientStyle(m.s(44.5f).textSize(), FontWeight.Normal, BigDigits),
-            m.x(16f), m.y(119f),
+            gradientStyle(m.s(44.5f).textSize(), FontWeight.Normal, theme),
+            m.s(16f), m.y(119f),
         )
         TextAt(
-            weather?.description ?: "Atualizando…", textStyle(m.s(11.3f).textSize(), Palette.TextSecondary),
-            m.x(17.6f), m.y(141.7f), end = m.x(8f),
+            weather?.description ?: "Atualizando…", textStyle(m.s(11.3f).textSize(), theme.textSecondary),
+            m.s(17.6f), m.y(141.7f), end = m.x(8f),
         )
         Glyph(
             Modifier
-                .padding(start = m.x(18.8f), top = m.y(151f))
+                .padding(start = m.s(18.8f), top = m.y(151f))
                 .size(m.s(12.5f)),
-        ) { pin(Palette.Icon) }
+        ) { pin(theme.icon) }
         TextAt(
-            weather?.city ?: "—", textStyle(m.s(10.4f).textSize(), Palette.TextPrimary),
-            m.x(32.5f), m.y(160.2f), end = m.x(8f),
+            weather?.city ?: "—", textStyle(m.s(10.4f).textSize(), theme.textPrimary),
+            m.s(32.5f), m.y(160.2f), end = m.x(8f),
         )
         Box(
             Modifier
-                .padding(start = m.x(17f), end = m.x(17f), top = m.y(171f))
+                .padding(start = m.s(17f), end = m.s(17f), top = m.y(171f))
                 .fillMaxWidth()
                 .height(1.dp)
                 .background(
-                    Brush.horizontalGradient(listOf(Palette.Divider, Palette.Divider, Palette.Divider.copy(alpha = 0.08f))),
+                    Brush.horizontalGradient(listOf(theme.divider, theme.divider, theme.divider.copy(alpha = 0.08f))),
                 ),
         )
-        val small = textStyle(m.s(14f).textSize(), Palette.TextPrimary)
+        val small = textStyle(m.s(14f).textSize(), theme.textPrimary)
         Glyph(
             Modifier
-                .padding(start = m.x(15.6f), top = m.y(180.4f))
+                .padding(start = m.s(15.6f), top = m.y(180.4f))
                 .size(m.s(12f)),
-        ) { arrowUp(Palette.TextPrimary) }
-        TextAt(weather?.let { "${it.max}°" } ?: "--°", small, m.x(31.3f), m.y(191f))
+        ) { arrowUp(theme.textPrimary) }
+        TextAt(weather?.let { "${it.max}°" } ?: "--°", small, m.s(31.3f), m.y(191f))
         Glyph(
             Modifier
-                .padding(start = m.x(59.4f), top = m.y(180.4f))
+                .padding(start = m.s(59.4f), top = m.y(180.4f))
                 .size(m.s(12f)),
-        ) { arrowDown(Palette.TextPrimary) }
-        TextAt(weather?.let { "${it.min}°" } ?: "--°", small, m.x(74.5f), m.y(191f))
+        ) { arrowDown(theme.textPrimary) }
+        TextAt(weather?.let { "${it.min}°" } ?: "--°", small, m.s(74.5f), m.y(191f))
     }
 }
 
@@ -270,6 +271,7 @@ fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = M
 @Composable
 fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
+    val theme = LocalTheme.current
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.97f, onClick = onClick),
         shape = GlassShape(m.s(26f)),
@@ -285,11 +287,11 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
             val sw = strokeWidth.toPx()
             val arcSize = Size(size.width - sw, size.height - sw)
             val topLeft = Offset(sw / 2f, sw / 2f)
-            drawArc(Palette.Track, 0f, 360f, false, topLeft, arcSize, style = Stroke(sw))
+            drawArc(theme.track, 0f, 360f, false, topLeft, arcSize, style = Stroke(sw))
             val sweep = 360f * battery.level.coerceIn(0, 100) / 100f
             drawArc(
                 Brush.linearGradient(
-                    listOf(Color(0xFFA47CFA), Color(0xFF8A57F3), Color(0xFF7B45EE)),
+                    theme.ring,
                     start = Offset(size.width, 0f), end = Offset(0f, size.height),
                 ),
                 -90f, sweep, false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Round),
@@ -300,39 +302,21 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
                 .align(Alignment.TopCenter)
                 .padding(top = m.y(34.9f))
                 .size(m.s(17.6f), m.s(29f)),
-        ) { phone(Palette.Lavender, battery.charging) }
+        ) { phone(theme.lavender, battery.charging) }
         TextAt(
             "${battery.level}%",
-            textStyle(m.s(27.2f).textSize(), Palette.TextPrimary).copy(textAlign = TextAlign.Center),
+            textStyle(m.s(27.2f).textSize(), theme.textPrimary).copy(textAlign = TextAlign.Center),
             0.dp, m.y(116.9f), align = Alignment.TopCenter,
         )
         TextAt(
             if (battery.charging) "Carregando" else "Bateria",
-            textStyle(m.s(11.8f).textSize(), Palette.TextSecondary).copy(textAlign = TextAlign.Center),
+            textStyle(m.s(11.8f).textSize(), theme.textSecondary).copy(textAlign = TextAlign.Center),
             0.dp, m.y(132.5f), align = Alignment.TopCenter,
         )
     }
 }
 
 // ------------------------------------------------------------------ media
-
-/** Turns any app icon into the purple badge of the reference (Spotify → violet disc). */
-val VioletTint: ColorFilter = run {
-    val dark = floatArrayOf(40f, 14f, 90f)
-    val bright = floatArrayOf(169f, 75f, 255f)
-    val gain = 1.65f
-    val luma = floatArrayOf(0.299f, 0.587f, 0.114f)
-    val values = FloatArray(20)
-    for (c in 0..2) {
-        val k = gain * (bright[c] - dark[c]) / 255f
-        values[c * 5 + 0] = luma[0] * k
-        values[c * 5 + 1] = luma[1] * k
-        values[c * 5 + 2] = luma[2] * k
-        values[c * 5 + 4] = dark[c]
-    }
-    values[18] = 1f
-    ColorFilter.colorMatrix(ColorMatrix(values))
-}
 
 @Composable
 fun MediaWidget(
@@ -349,6 +333,7 @@ fun MediaWidget(
     modifier: Modifier = Modifier,
 ) {
     val m = LocalMetrics.current
+    val theme = LocalTheme.current
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     if (liveProgress) {
         LaunchedEffect(media.isPlaying, media.updatedAt) {
@@ -370,6 +355,10 @@ fun MediaWidget(
             title = "Controle de música"
             subtitle = "Toque para permitir"
         }
+        media.remembered -> {
+            title = media.title
+            subtitle = media.artist.ifEmpty { sourceLabel?.let { "Toque ▶ para continuar no $it" } ?: "Toque ▶ para continuar" }
+        }
         !media.active -> {
             title = "Nada tocando"
             subtitle = sourceLabel?.let { "Toque ▶ para tocar $it" } ?: "Toque ▶ para retomar"
@@ -387,67 +376,71 @@ fun MediaWidget(
         // album art
         Box(
             Modifier
-                .padding(start = m.x(20.8f), top = m.y(22f))
+                .padding(start = m.s(20.8f), top = m.y(22f))
                 .size(m.s(70.4f))
                 .clip(RoundedCornerShape(m.s(9f)))
-                .background(Brush.linearGradient(listOf(Color(0xFF3B1E73), Color(0xFF160B2C)))),
+                .background(Brush.linearGradient(theme.albumPlaceholder)),
             contentAlignment = Alignment.Center,
         ) {
             if (media.art != null) {
-                Image(media.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Image(
+                    media.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                    alpha = if (media.remembered) 0.75f else 1f,
+                )
             } else {
-                Glyph(Modifier.size(m.s(30f))) { note(Palette.Lavender.copy(alpha = 0.75f)) }
+                Glyph(Modifier.size(m.s(30f))) { note(theme.lavender.copy(alpha = 0.75f)) }
             }
         }
         // source app badge
         val badge = m.s(20.3f)
         Box(
             Modifier
-                .padding(start = m.x(213f) - badge / 2, top = m.y(23.7f) - badge / 2)
+                .align(Alignment.TopEnd)
+                .padding(end = m.s(25.3f) - badge / 2, top = m.y(23.7f) - badge / 2)
                 .size(badge)
                 .clip(CircleShape)
-                .background(Color(0xFF9A4EF2)),
+                .background(theme.badge),
         ) {
             val pkg = media.packageName
             if (pkg != null) {
-                PackageIconImage(pkg, badge, colorFilter = VioletTint)
+                PackageIconImage(pkg, badge, colorFilter = theme.badgeTint)
             } else {
-                Box(Modifier.fillMaxSize().background(Palette.Violet), contentAlignment = Alignment.Center) {
-                    Glyph(Modifier.size(badge * 0.6f)) { note(Color(0xFF1C0B3A)) }
+                Box(Modifier.fillMaxSize().background(theme.violet), contentAlignment = Alignment.Center) {
+                    Glyph(Modifier.size(badge * 0.6f)) { note(theme.playIcon) }
                 }
             }
         }
         TextAt(
-            title, textStyle(m.s(12.9f).textSize(), Palette.TextPrimary, FontWeight.Medium),
-            m.x(103.9f), m.y(53.8f), end = m.x(14f),
+            title, textStyle(m.s(12.9f).textSize(), theme.textPrimary, FontWeight.Medium),
+            m.s(103.9f), m.y(53.8f), end = m.x(14f),
         )
         TextAt(
-            subtitle, textStyle(m.s(12.2f).textSize(), Palette.TextMuted),
-            m.x(103.9f), m.y(69f), end = m.x(14f),
+            subtitle, textStyle(m.s(12.2f).textSize(), theme.textMuted),
+            m.s(103.9f), m.y(69f), end = m.x(14f),
         )
         // progress
         Canvas(
             Modifier
-                .padding(start = m.x(20.8f), end = m.x(15.8f), top = m.y(96.6f))
+                .padding(start = m.s(20.8f), end = m.s(15.8f), top = m.y(96.6f))
                 .fillMaxWidth()
                 .height(m.s(2.6f)),
         ) {
             val h = size.height
-            drawLine(Palette.Track, Offset(h / 2, h / 2), Offset(size.width - h / 2, h / 2), h, StrokeCap.Round)
+            drawLine(theme.track, Offset(h / 2, h / 2), Offset(size.width - h / 2, h / 2), h, StrokeCap.Round)
             if (progress > 0f) {
                 val end = (size.width - h) * progress + h / 2
                 drawLine(
-                    Brush.horizontalGradient(listOf(Color(0xFF9A6BF7), Color(0xFFC9B0FB))),
+                    Brush.horizontalGradient(theme.progress),
                     Offset(h / 2, h / 2), Offset(end, h / 2), h, StrokeCap.Round,
                 )
             }
         }
         // controls
         val controlsTop = m.y(123.4f)
-        val dim = if (media.active || !media.hasAccess) 1f else 0.85f
-        val iconColor = Palette.Icon.copy(alpha = dim)
+        val dim = if (media.active || media.remembered || !media.hasAccess) 1f else 0.85f
+        val iconColor = theme.icon.copy(alpha = dim)
         ControlButton(m.x(31.8f), controlsTop, m.s(15.5f), onShuffle) {
-            shuffle(if (media.shuffle) Palette.VioletLight else iconColor)
+            shuffle(if (media.shuffle) theme.violetLight else iconColor)
         }
         ControlButton(m.x(75f), controlsTop, m.s(14f), onPrevious) { skipPrevious(iconColor) }
         val playSize = m.s(30f)
@@ -457,11 +450,11 @@ fun MediaWidget(
                 .size(playSize)
                 .pressable(pressedScale = 0.88f, onClick = onPlayPause)
                 .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(Color(0xFFE2D4FA), Color(0xFFBFA5E6)))),
+                .background(Brush.verticalGradient(theme.playButton)),
             contentAlignment = Alignment.Center,
         ) {
             Glyph(Modifier.size(playSize * 0.5f)) {
-                if (media.isPlaying) pause(Color(0xFF1A0E33)) else play(Color(0xFF1A0E33))
+                if (media.isPlaying) pause(theme.playIcon) else play(theme.playIcon)
             }
         }
         ControlButton(m.x(170f), controlsTop, m.s(14f), onNext) { skipNext(iconColor) }
@@ -499,6 +492,7 @@ fun SearchBar(
     modifier: Modifier = Modifier,
 ) {
     val m = LocalMetrics.current
+    val theme = LocalTheme.current
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.98f, onClick = onSearch),
         shape = GlassShape.Pill,
@@ -507,18 +501,19 @@ fun SearchBar(
     ) {
         Glyph(
             Modifier
-                .padding(start = m.x(31f) - m.s(13.2f))
+                .padding(start = m.s(31f) - m.s(13.2f))
                 .size(m.s(26.4f)),
         ) { googleG() }
         BasicText(
             "Pesquisar...",
-            style = textStyle(m.s(12.3f).textSize(), Palette.TextMuted),
-            modifier = Modifier.padding(start = m.x(63.5f)),
+            style = textStyle(m.s(12.3f).textSize(), theme.textMuted),
+            modifier = Modifier.padding(start = m.s(63.5f)),
         )
         val touch = 44.dp
         Box(
             Modifier
-                .offset(x = m.x(298f) - touch / 2)
+                .align(Alignment.CenterEnd)
+                .offset(x = -(m.s(374.4f - 298f) - touch / 2))
                 .size(touch)
                 .pressable(pressedScale = 0.85f, onClick = onVoice),
             contentAlignment = Alignment.Center,
@@ -527,7 +522,8 @@ fun SearchBar(
         }
         Box(
             Modifier
-                .offset(x = m.x(342.6f) - touch / 2)
+                .align(Alignment.CenterEnd)
+                .offset(x = -(m.s(374.4f - 342.6f) - touch / 2))
                 .size(touch)
                 .pressable(pressedScale = 0.85f, onClick = onLens),
             contentAlignment = Alignment.Center,
