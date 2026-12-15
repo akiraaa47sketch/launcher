@@ -31,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
 /**
@@ -161,5 +162,43 @@ class VolumeKeyServiceTest {
         inFront(notes.packageName, notes.className)
         assertTrue(press(KeyEvent.KEYCODE_VOLUME_UP))
         assertEquals(max / 2 + 1, level)
+    }
+
+    @Test
+    fun holdingAKeyKeepsChangingTheVolume() {
+        // the frames come with the test's clock only (else each frame moves the clock on,
+        // and the key, held all along, would never let the bar settle)
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        // (the test's phone doesn't raise a volume from 0)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 1, 0)
+        assertTrue(service.handleKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+        assertEquals(2, level)
+        // held: after a moment it goes on by itself, step by step
+        idle(300)
+        assertEquals(2, level)
+        idle(400)
+        val held = level
+        assertTrue("went on: $held", held >= 5)
+        assertTrue(service.handleKey(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_UP)))
+        idle(1000)
+        assertEquals(held, level)
+        // a phone that repeats the key itself: its repeats, not ours as well
+        val down = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN, 0)
+        assertTrue(service.handleKey(down))
+        assertEquals(held - 1, level)
+        assertTrue(service.handleKey(KeyEvent.changeTimeRepeat(down, 500, 1)))
+        assertEquals(held - 2, level)
+        idle(1000)
+        assertEquals(held - 2, level)
+        assertTrue(service.handleKey(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN)))
+        // held at the top: it stops there (a lost release doesn't go on for ever)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, max - 2, 0)
+        assertTrue(service.handleKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+        idle(2000)
+        assertEquals(max, level)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, max - 3, 0)
+        idle(2000)
+        assertEquals(max - 3, level)
     }
 }

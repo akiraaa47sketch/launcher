@@ -71,6 +71,35 @@ class VolumeKeyService : AccessibilityService() {
     /** Whether each volume key's last press was taken here (its release goes the same way). */
     private val taken = BooleanArray(2)
 
+    private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * The key held down (true: up), repeated here: the system doesn't repeat the keys
+     * it hands to an accessibility service, so holding + would change the volume once.
+     */
+    private var held: Boolean? = null
+    private var repeats = 0
+    private val repeat = object : Runnable {
+        override fun run() {
+            val up = held ?: return
+            val events = overlay?.events
+            if (events == null) {
+                held = null
+                return
+            }
+            val before = volume.level()
+            val e = volume.step(up)
+            events.tryEmit(e)
+            // at the end of the bar (or held back by the hearing warning) once is enough,
+            // and a key whose release got lost doesn't go on for ever
+            if (e.pastEnd != 0 || e.level == before || ++repeats >= MAX_REPEATS) {
+                held = null
+                return
+            }
+            handler.postDelayed(this, REPEAT_MS)
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
@@ -99,16 +128,38 @@ class VolumeKeyService : AccessibilityService() {
         }
         val index = if (up) 0 else 1
         return try {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                val events = if (takesKeys()) show(volume.level()) else null
-                taken[index] = events != null
-                events?.tryEmit(volume.step(up))
+            when {
+                event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 -> {
+                    // this phone does repeat the key: its pace instead of ours
+                    if (taken[index]) {
+                        stopRepeat()
+                        overlay?.events?.tryEmit(volume.step(up))
+                    }
+                }
+                event.action == KeyEvent.ACTION_DOWN -> {
+                    stopRepeat()
+                    val events = if (takesKeys()) show(volume.level()) else null
+                    taken[index] = events != null
+                    if (events != null) {
+                        events.tryEmit(volume.step(up))
+                        held = up
+                        repeats = 0
+                        handler.postDelayed(repeat, REPEAT_START_MS)
+                    }
+                }
+                event.action == KeyEvent.ACTION_UP -> if (held == up) stopRepeat()
             }
             taken[index]
         } catch (e: Exception) {
+            stopRepeat()
             taken[index] = false
             false
         }
+    }
+
+    private fun stopRepeat() {
+        held = null
+        handler.removeCallbacks(repeat)
     }
 
     private fun currentSettings(): LauncherSettings {
@@ -168,6 +219,7 @@ class VolumeKeyService : AccessibilityService() {
     }
 
     private fun hide() {
+        stopRepeat()
         val o = overlay ?: return
         overlay = null
         o.remove()
@@ -277,6 +329,11 @@ class VolumeKeyService : AccessibilityService() {
     }
 
     companion object {
+        /** Holding a key: the first repeat after this long, then one step every [REPEAT_MS]. */
+        private const val REPEAT_START_MS = 400L
+        private const val REPEAT_MS = 70L
+        private const val MAX_REPEATS = 100
+
         /** Whether the user turned the service on in the accessibility settings. */
         fun isOn(context: Context): Boolean {
             val enabled = Settings.Secure.getString(
