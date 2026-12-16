@@ -88,6 +88,23 @@ enum class VolumeSide(val title: String) {
     Right("Direita"),
 }
 
+/**
+ * The colour of the volume bar's fill: white (as on the iPhone), the launcher's colour
+ * (the one chosen in Cor) or one of its own, as ARGB.
+ */
+enum class VolumeColor(val title: String, val argb: Long?) {
+    White("Branco", 0xFFF4F1FA),
+    Theme("Cor do tema", null),
+    Blue("Azul", 0xFF0A84FF),
+    Cyan("Ciano", 0xFF64D2FF),
+    Green("Verde", 0xFF30D158),
+    Yellow("Amarelo", 0xFFFFD60A),
+    Orange("Laranja", 0xFFFF9F0A),
+    Red("Vermelho", 0xFFFF453A),
+    Pink("Rosa", 0xFFFF375F),
+    Purple("Roxo", 0xFFBF5AF2),
+}
+
 /** What a tap on the small island does. */
 enum class IslandTap(val title: String) {
     /** Opens the island, with the controls (like holding it). */
@@ -147,6 +164,7 @@ data class LauncherSettings(
     /** The volume keys show the launcher's glass bar (like the iPhone) instead of the system one. */
     val volumeHud: Boolean = true,
     val volumeSide: VolumeSide = VolumeSide.Left,
+    val volumeColor: VolumeColor = VolumeColor.White,
     /** The island around the front camera (like the iPhone), over every app. */
     val island: Boolean = true,
     /** What plays, in the island. */
@@ -221,6 +239,7 @@ data class LauncherSettings(
         if (libraryOrder.isNotEmpty()) put("libraryOrder", JSONArray(libraryOrder))
         put("volumeHud", volumeHud)
         put("volumeSide", volumeSide.name)
+        put("volumeColor", volumeColor.name)
         put("island", island)
         put("islandMusic", islandMusic)
         put("islandLive", islandLive)
@@ -282,6 +301,7 @@ data class LauncherSettings(
                     } ?: d.libraryOrder,
                     volumeHud = o.optBoolean("volumeHud", d.volumeHud),
                     volumeSide = runCatching { VolumeSide.valueOf(o.optString("volumeSide")) }.getOrDefault(d.volumeSide),
+                    volumeColor = runCatching { VolumeColor.valueOf(o.optString("volumeColor")) }.getOrDefault(d.volumeColor),
                     island = o.optBoolean("island", d.island),
                     islandMusic = o.optBoolean("islandMusic", d.islandMusic),
                     islandLive = o.optBoolean("islandLive", d.islandLive),

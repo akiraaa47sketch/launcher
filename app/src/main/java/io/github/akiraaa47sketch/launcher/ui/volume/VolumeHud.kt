@@ -17,10 +17,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
@@ -48,8 +52,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
@@ -67,6 +75,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import io.github.akiraaa47sketch.launcher.data.VolumeColor
 import io.github.akiraaa47sketch.launcher.data.VolumeEvent
 import io.github.akiraaa47sketch.launcher.data.VolumeLevels
 import io.github.akiraaa47sketch.launcher.data.VolumeStream
@@ -76,6 +85,8 @@ import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.alarm
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.bell
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.bluetooth
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.close
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.dots
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.handset
@@ -83,6 +94,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.message
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speaker
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.vibrate
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
+import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
 import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import kotlinx.coroutines.delay
@@ -149,8 +161,42 @@ private const val PANEL_HIDE_AFTER_MS = 6000L
 
 private val PanelSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 520f, visibilityThreshold = 0.001f)
 
+/** The speaker turning into the Bluetooth sign (and back). */
+private val GlyphSpring = spring<Float>(dampingRatio = 0.7f, stiffness = 420f, visibilityThreshold = 0.002f)
+
+/** The name of the device coming out from behind the bar, and going back. */
+private val TagSpring = spring<Float>(dampingRatio = 0.76f, stiffness = 360f, visibilityThreshold = 0.001f)
+private val TagOutSpring = spring<Float>(dampingRatio = 1f, stiffness = 700f, visibilityThreshold = 0.002f)
+
 /** Dark glass, so the light fill stands out on any wallpaper. */
 private val BarGlass = GlassStyle.Pill.copy(tint = Color(0xFF1A1030).copy(alpha = 0.46f), bevel = 9.dp, elevation = 12.dp)
+
+/** The colour of the fill for a [VolumeColor] (white, the launcher's colour or its own). */
+fun volumeFill(color: VolumeColor, theme: ThemeColors): Color = when {
+    color == VolumeColor.White -> theme.rimWhite
+    color.argb != null -> Color(color.argb)
+    else -> theme(Color(0xFFB794FF))
+}
+
+/** The colours of the bar: its fill and what is drawn on the fill (the speaker). */
+@Stable
+private class BarColors(val fill: Color, val onFill: Color)
+
+private val LocalBarColors = staticCompositionLocalOf<BarColors?> { null }
+
+@Composable
+private fun barColors(): BarColors {
+    LocalBarColors.current?.let { return it }
+    val theme = LocalTheme.current
+    return BarColors(theme.rimWhite, theme(Color(0xFF8C8499)))
+}
+
+/** What is drawn on a [fill]: grey on white, a dark shade of a light colour, white on a dark one. */
+private fun onFillOf(fill: Color, theme: ThemeColors): Color = when {
+    fill == theme.rimWhite -> theme(Color(0xFF8C8499))
+    fill.luminance() > 0.45f -> lerp(fill, Color(0xFF14101C), 0.62f)
+    else -> Color.White.copy(alpha = 0.95f)
+}
 
 /** Without a wallpaper behind it (over other apps): dark and see-through. */
 private val PlainBar = Color(0xE01E1A27)
@@ -170,6 +216,8 @@ fun VolumeHud(
     /** The other volumes, for the panel the "•••" opens (none: no "•••"). */
     levels: VolumeLevels? = null,
     panel: VolumePanelState = remember { VolumePanelState() },
+    /** The colour of the fill (see [volumeFill]); unspecified: white. */
+    fill: Color = Color.Unspecified,
 ) {
     Layout(
         content = {
@@ -177,7 +225,7 @@ fun VolumeHud(
             if (panel.expanded) {
                 Box(Modifier.pointerInput(Unit) { detectTapGestures { panel.expanded = false } })
             }
-            VolumeBar(events, initialLevel, onSet, left, glass = true, levels = levels, panel = panel)
+            VolumeBar(events, initialLevel, onSet, left, glass = true, levels = levels, panel = panel, fill = fill)
         },
         modifier = modifier,
     ) { measurables, constraints ->
@@ -214,6 +262,33 @@ fun VolumeBar(
     /** The other volumes, for the panel the "•••" under the bar opens (none: no "•••"). */
     levels: VolumeLevels? = null,
     panel: VolumePanelState = remember { VolumePanelState() },
+    /** The colour of the fill (see [volumeFill]); unspecified: white. */
+    fill: Color = Color.Unspecified,
+    /** The name of the Bluetooth device beside the bar (there must be room for it: the launcher's bar). */
+    showDevice: Boolean = glass,
+) {
+    val theme = LocalTheme.current
+    val colors = remember(fill, theme) {
+        val f = fill.takeOrElse { theme.rimWhite }
+        BarColors(f, onFillOf(f, theme))
+    }
+    CompositionLocalProvider(LocalBarColors provides colors) {
+        BarWithPanel(events, initialLevel, onSet, left, glass, modifier, onHidden, levels, panel, showDevice)
+    }
+}
+
+@Composable
+private fun BarWithPanel(
+    events: Flow<VolumeEvent>,
+    initialLevel: () -> Float,
+    onSet: (Float) -> Float,
+    left: Boolean,
+    glass: Boolean,
+    modifier: Modifier,
+    onHidden: () -> Unit,
+    levels: VolumeLevels?,
+    panel: VolumePanelState,
+    showDevice: Boolean,
 ) {
     val scope = rememberCoroutineScope()
     val presence = remember { Animatable(0f) }
@@ -223,10 +298,16 @@ fun VolumeBar(
     var touching by remember { mutableStateOf(false) }
     val currentOnSet by rememberUpdatedState(onSet)
     val currentOnHidden by rememberUpdatedState(onHidden)
+    // the Bluetooth device the sound goes to (null: the phone)
+    var device by remember { mutableStateOf<String?>(null) }
+    val onBluetooth = remember { Animatable(0f) }
+    val tag = remember { Animatable(0f) }
 
     LaunchedEffect(events) {
         events.collect { e ->
             pokes++
+            device = e.bluetooth
+            launch { onBluetooth.animateTo(if (e.bluetooth != null) 1f else 0f, GlyphSpring) }
             launch { presence.animateTo(1f, ShowSpring) }
             launch { level.animateTo(e.level.coerceIn(0f, 1f), LevelSpring) }
             if (e.pastEnd != 0) {
@@ -250,7 +331,7 @@ fun VolumeBar(
     // the glass shows the wallpaper where the bar is while it slides and stretches
     if (glass) {
         LaunchedEffect(Unit) {
-            snapshotFlow { presence.value * 8f + stretch.value }.collect {
+            snapshotFlow { presence.value * 8f + stretch.value + tag.value * 3f }.collect {
                 GlassPositions.refresh()
                 withFrameNanos { }
                 GlassPositions.refresh()
@@ -259,6 +340,16 @@ fun VolumeBar(
     }
 
     val shown by remember { derivedStateOf { presence.value > 0f } }
+    // the name of the device comes out from behind the bar a moment after it, and goes with the panel
+    val wantTag = showDevice && device != null && !panel.expanded && pokes > 0 && presence.targetValue > 0f
+    LaunchedEffect(wantTag) {
+        if (wantTag) {
+            delay(70)
+            tag.animateTo(1f, TagSpring)
+        } else {
+            tag.animateTo(0f, TagOutSpring)
+        }
+    }
     val pressed by animateFloatAsState(
         if (touching) 1f else 0f,
         spring(dampingRatio = 0.7f, stiffness = 700f),
@@ -308,6 +399,29 @@ fun VolumeBar(
                         val p = presence.value
                         translationX = (if (left) -1f else 1f) * (1f - p) * (VolumeBarMetrics.Width.toPx() + margin)
                         alpha = p.coerceIn(0f, 1f)
+                    },
+            )
+        }
+        val shownDevice = device
+        if (shown && shownDevice != null && showDevice) {
+            DeviceTag(
+                name = shownDevice,
+                glass = glass,
+                modifier = Modifier
+                    .padding(
+                        start = if (left) VolumeBarMetrics.Width + VolumeBarMetrics.PanelGap else 0.dp,
+                        end = if (left) 0.dp else VolumeBarMetrics.Width + VolumeBarMetrics.PanelGap,
+                        top = 10.dp,
+                    )
+                    .widthIn(max = 210.dp)
+                    .graphicsLayer {
+                        val t = tag.value
+                        alpha = (t * presence.value).coerceIn(0f, 1f)
+                        translationX = (if (left) -1f else 1f) * (1f - t) * 28.dp.toPx()
+                        val s = 0.86f + 0.14f * t
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = TransformOrigin(if (left) 0f else 1f, 0.5f)
                     },
             )
         }
@@ -375,7 +489,7 @@ fun VolumeBar(
                         }
                     }
                 }
-            Bar(motion, glass) { level.value }
+            Bar(motion, glass, bluetooth = { onBluetooth.value }) { level.value }
         }
     }
 }
@@ -384,6 +498,7 @@ fun VolumeBar(
 @Composable
 private fun MoreButton(expanded: Boolean, glass: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val theme = LocalTheme.current
+    val colors = barColors()
     val open by animateFloatAsState(if (expanded) 1f else 0f, spring(dampingRatio = 0.7f, stiffness = 600f), label = "more")
     val content = Modifier
         .fillMaxSize()
@@ -397,8 +512,8 @@ private fun MoreButton(expanded: Boolean, glass: Boolean, onClick: () -> Unit, m
             val inset = (size.width - glyph) / 2f
             onDrawBehind {
                 // the light fills it while the panel is open
-                if (open > 0f) drawCircle(theme.rimWhite.copy(alpha = 0.9f * open), radius = size.width / 2f * open)
-                val color = lerp(theme.textPrimary.copy(alpha = 0.92f), Color(0xFF3A3346), open)
+                if (open > 0f) drawCircle(colors.fill.copy(alpha = 0.9f * open), radius = size.width / 2f * open)
+                val color = lerp(theme.textPrimary.copy(alpha = 0.92f), colors.onFill, open)
                 inset(inset, inset, inset, inset) {
                     if (open < 0.5f) dots(color) else close(color)
                 }
@@ -516,8 +631,9 @@ private fun StreamBar(
     LaunchedEffect(level) { if (!dragging) fill.animateTo(level, LevelSpring) }
     val currentOnSet by rememberUpdatedState(onSet)
     val track = theme.textPrimary.copy(alpha = 0.14f)
-    val bright = theme.rimWhite
-    val onFill = theme(Color(0xFF8C8499))
+    val colors = barColors()
+    val bright = colors.fill
+    val onFill = colors.onFill
     val onEmpty = theme.textPrimary.copy(alpha = 0.9f)
     Box(
         modifier
@@ -586,12 +702,16 @@ private fun DrawScope.streamGlyph(stream: VolumeStream, color: Color, level: Flo
     VolumeStream.Call -> handset(color)
 }
 
-/** The pill: glass (or dark) with the light fill and the speaker. */
+/**
+ * The pill: glass (or dark) with the light fill and the speaker, which turns into the
+ * Bluetooth sign while the sound goes to a Bluetooth device ([bluetooth], 0..1).
+ */
 @Composable
-private fun Bar(modifier: Modifier, glass: Boolean, level: () -> Float) {
+private fun Bar(modifier: Modifier, glass: Boolean, bluetooth: () -> Float, level: () -> Float) {
     val theme = LocalTheme.current
-    val fill = theme.rimWhite
-    val onFill = theme(Color(0xFF8C8499))
+    val colors = barColors()
+    val fill = colors.fill
+    val onFill = colors.onFill
     val onEmpty = theme.textPrimary.copy(alpha = 0.9f)
     val content = Modifier
         .fillMaxSize()
@@ -611,14 +731,24 @@ private fun Bar(modifier: Modifier, glass: Boolean, level: () -> Float) {
                         drawRect(fill, Offset(0f, top), Size(size.width, size.height - top))
                     }
                 }
-                // the speaker: grey where the fill covers it, light where it doesn't
+                // the speaker (or the Bluetooth sign): dark where the fill covers it, light where it doesn't
                 val right = size.width - glyphLeft - glyph
                 val bottom = size.height - glyphTop - glyph
+                val bt = bluetooth().coerceIn(0f, 1f)
+                fun DrawScope.sign(color: Color) {
+                    if (bt < 1f) {
+                        val k = 1f - bt
+                        scale(0.6f + 0.4f * k, Offset(size.width / 2f, size.height / 2f)) { speaker(color.copy(alpha = color.alpha * k), lv) }
+                    }
+                    if (bt > 0f) {
+                        scale(0.6f + 0.4f * bt, Offset(size.width / 2f, size.height / 2f)) { bluetooth(color.copy(alpha = color.alpha * bt)) }
+                    }
+                }
                 clipRect(top = top) {
-                    inset(glyphLeft, glyphTop, right, bottom) { speaker(onFill, lv) }
+                    inset(glyphLeft, glyphTop, right, bottom) { sign(onFill) }
                 }
                 clipRect(bottom = top) {
-                    inset(glyphLeft, glyphTop, right, bottom) { speaker(onEmpty, lv) }
+                    inset(glyphLeft, glyphTop, right, bottom) { sign(onEmpty) }
                 }
             }
         }
@@ -636,5 +766,36 @@ private fun Bar(modifier: Modifier, glass: Boolean, level: () -> Float) {
         ) {
             Box(content)
         }
+    }
+}
+
+/** The Bluetooth device the sound goes to, in a small pill beside the bar. */
+@Composable
+private fun DeviceTag(name: String, glass: Boolean, modifier: Modifier) {
+    val theme = LocalTheme.current
+    val colors = barColors()
+    val content: @Composable () -> Unit = {
+        Row(
+            Modifier
+                .semantics { contentDescription = "Som no $name" }
+                .padding(start = 7.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(24.dp).background(colors.fill, CircleShape), contentAlignment = Alignment.Center) {
+                Glyph(Modifier.size(15.dp)) { bluetooth(colors.onFill) }
+            }
+            Spacer(Modifier.width(8.dp))
+            BasicText(
+                name,
+                style = textStyle(13.dp.textSize(), theme.textPrimary, FontWeight.Medium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    if (glass) {
+        GlassBox(modifier, GlassShape.Pill, BarGlass, bloom = false, layer = false) { content() }
+    } else {
+        Box(modifier.background(PlainBar, CircleShape).border(1.dp, PlainRim, CircleShape)) { content() }
     }
 }

@@ -1,7 +1,13 @@
 package io.github.akiraaa47sketch.launcher.ui.home
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.PressInteraction
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassPositions
@@ -94,9 +100,22 @@ val LocalBadges = compositionLocalOf { Badges() }
 /** The red of the marks of notifications. */
 private val BadgeRed = Color(0xFFFF3B30)
 
+/** Going down when touched: quick, so the touch feels answered at once. */
+private val PressDown = tween<Float>(durationMillis = 90, easing = FastOutSlowInEasing)
+
+/** Coming back up: a soft spring with a hint of overshoot, as on the iPhone. */
+private val PressBack = spring<Float>(dampingRatio = 0.62f, stiffness = 420f, visibilityThreshold = 0.0005f)
+
+/** ...and with a bounce, for the widgets. */
+private val PressBounce = spring<Float>(dampingRatio = 0.42f, stiffness = 520f, visibilityThreshold = 0.0005f)
+
 /**
  * Shrinks a little while pressed; long press optional. With [bounce] it springs
  * back with a little bounce, the glass inside following it (for the widgets).
+ *
+ * A quick tap still shows the whole press: the press goes all the way down before
+ * it comes back (in a list the press is only told when the finger lifts, and
+ * would otherwise barely show).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -107,19 +126,26 @@ fun Modifier.pressable(
     onClick: () -> Unit,
 ): Modifier {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = when {
-            !bounce -> spring()
-            pressed -> spring(stiffness = 1400f)
-            else -> spring(dampingRatio = 0.42f, stiffness = 520f)
-        },
-        label = "press",
-    )
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(interaction, pressedScale, bounce) {
+        val scope = this
+        var down: Job? = null
+        interaction.interactions.collect { i ->
+            when (i) {
+                is PressInteraction.Press -> down = scope.launch { scale.animateTo(pressedScale, PressDown) }
+                is PressInteraction.Release, is PressInteraction.Cancel -> {
+                    val pressing = down
+                    scope.launch {
+                        pressing?.join()
+                        scale.animateTo(1f, if (bounce) PressBounce else PressBack)
+                    }
+                }
+            }
+        }
+    }
     if (bounce) {
         LaunchedEffect(Unit) {
-            snapshotFlow { scale }.collect {
+            snapshotFlow { scale.value }.collect {
                 GlassPositions.refresh()
                 withFrameNanos { }
                 GlassPositions.refresh()
@@ -128,8 +154,8 @@ fun Modifier.pressable(
     }
     return this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            scaleX = scale.value
+            scaleY = scale.value
         }
         .combinedClickable(
             interactionSource = interaction,

@@ -20,7 +20,9 @@ import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.PullDown
 import io.github.akiraaa47sketch.launcher.data.ScreenEffect
+import io.github.akiraaa47sketch.launcher.data.VolumeColor
 import io.github.akiraaa47sketch.launcher.data.VolumeSide
+import io.github.akiraaa47sketch.launcher.ui.volume.volumeFill
 import io.github.akiraaa47sketch.launcher.data.SystemWallpaperProblem
 import io.github.akiraaa47sketch.launcher.data.WallpaperSource
 import io.github.akiraaa47sketch.launcher.data.WidgetKind
@@ -289,6 +291,7 @@ fun SettingsContent(
     onVolumeEverywhere: () -> Unit = {},
     onIsland: () -> Unit = {},
 ) {
+    val theme = LocalTheme.current
     SheetTitle("Glass Launcher", "Versão ${BuildConfig.VERSION_NAME}")
     SheetSection("Tela inicial")
     SheetRow(
@@ -354,6 +357,14 @@ fun SettingsContent(
             selected = settings.volumeSide,
             label = { it.title },
             onSelect = { side -> update { it.copy(volumeSide = side) } },
+        )
+        SheetText("Cor da barra")
+        ChoiceChips(
+            options = VolumeColor.entries,
+            selected = settings.volumeColor,
+            label = { it.title },
+            onSelect = { color -> update { it.copy(volumeColor = color) } },
+            swatch = { color -> volumeFill(color, theme) },
         )
         SheetRow(
             "Em todos os apps", { widgets(it) },

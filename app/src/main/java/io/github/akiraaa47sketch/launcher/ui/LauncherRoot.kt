@@ -89,6 +89,7 @@ import io.github.akiraaa47sketch.launcher.ui.drag.dragHost
 import io.github.akiraaa47sketch.launcher.ui.drawer.drawerTileSize
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassPositions
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumeHud
+import io.github.akiraaa47sketch.launcher.ui.volume.volumeFill
 import io.github.akiraaa47sketch.launcher.volume.VolumeKeyService
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.pager.rememberPagerState
@@ -247,6 +248,8 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val panelVelocity = remember { floatArrayOf(0f) }
     // behind the menus: the wallpaper frosts and the home screen blurs
     val sheetFrost = remember { Animatable(0f) }
+    // the home screen moving back behind the settings (not behind the menu of a held app: it may be carried)
+    val recede = remember { Animatable(0f) }
     val drag = remember { DragController(scope) }
     drag.graphics = LocalGraphicsContext.current
     var pickFor by remember { mutableStateOf<Slot?>(null) }
@@ -445,8 +448,9 @@ fun LauncherRoot(vm: LauncherViewModel) {
     BackHandler { closeOverlay() }
 
     fun launch(app: AppInfo, bounds: AndroidRect?) {
+        // the app grows out of its icon, as on the iPhone
         val options = bounds?.let {
-            ActivityOptions.makeClipRevealAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
+            ActivityOptions.makeScaleUpAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
         }
         val screenBounds = bounds?.let {
             val location = IntArray(2)
@@ -507,7 +511,8 @@ fun LauncherRoot(vm: LauncherViewModel) {
             // the home screen moves back while the drawer comes, and isn't drawn under it
             val p = drawerProgress.value
             var visible = if (p >= 0.999f) 0f else 1f
-            var scale = 1f - 0.06f * p
+            // and a little behind the settings, as on the iPhone
+            var scale = (1f - 0.06f * p) * (1f - 0.035f * recede.value)
             val e = entrance.value
             when (entranceEffect) {
                 ScreenEffect.Zoom -> scale *= 0.92f + 0.08f * e
@@ -582,7 +587,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
     // the glass reads where it is while the drawer slides and the home screen moves back
     LaunchedEffect(Unit) {
-        snapshotFlow { drawerProgress.value + entrance.value * 2f }.collect {
+        snapshotFlow { drawerProgress.value + entrance.value * 2f + recede.value * 4f }.collect {
             GlassPositions.refresh()
             withFrameNanos { }
             GlassPositions.refresh()
@@ -1153,7 +1158,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
     // the menus are frosted glass: what is behind them blurs (not behind the appearance sliders, to see them work)
     val frostedSheet = (sheet != null && sheet != Sheet.Appearance) || menu != null
     LaunchedEffect(frostedSheet) {
-        sheetFrost.animateTo(if (frostedSheet) 1f else 0f, tween(if (frostedSheet) 320 else 240, easing = FastOutSlowInEasing))
+        sheetFrost.animateTo(if (frostedSheet) 1f else 0f, SheetFrostSpring)
+    }
+    val receded = sheet != null && sheet != Sheet.Appearance
+    LaunchedEffect(receded) {
+        recede.animateTo(if (receded) 1f else 0f, SheetFrostSpring)
     }
 
     // the control center listens to the switches only while it shows
@@ -1574,12 +1583,16 @@ fun LauncherRoot(vm: LauncherViewModel) {
                         left = settings.volumeSide == VolumeSide.Left,
                         modifier = Modifier.fillMaxSize(),
                         levels = vm.volume,
+                        fill = volumeFill(settings.volumeColor, LocalTheme.current),
                     )
                 }
             }
         }
     }
 }
+
+/** The home screen moving back (and blurring) behind a menu: a spring with no wobble. */
+private val SheetFrostSpring = spring<Float>(dampingRatio = 1f, stiffness = 300f, visibilityThreshold = 0.001f)
 
 /** How long each screen effect takes, and how it moves. */
 private fun entranceSpec(effect: ScreenEffect): AnimationSpec<Float> = when (effect) {

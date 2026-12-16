@@ -133,4 +133,18 @@ class VolumeTest {
         assertEquals(VolumeSide.Left, read.volumeSide)
         assertEquals(VolumeSide.Left, LauncherSettings.fromJson("""{"volumeSide":"Middle"}""").volumeSide)
     }
+
+    @Test
+    fun theBluetoothDeviceTheSoundGoesTo() {
+        val speaker = AudioOutput(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, android.os.Build.MODEL)
+        val wired = AudioOutput(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, "USB-C")
+        val buds = AudioOutput(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, " Galaxy Buds2 ")
+        assertEquals(null, BluetoothAudio.nameOf(listOf(speaker, wired)))
+        assertEquals("Galaxy Buds2", BluetoothAudio.nameOf(listOf(speaker, buds)))
+        // a device without a name of its own
+        assertEquals("Bluetooth", BluetoothAudio.nameOf(listOf(AudioOutput(android.media.AudioDeviceInfo.TYPE_BLE_HEADSET, null))))
+        assertEquals("Bluetooth", BluetoothAudio.nameOf(listOf(AudioOutput(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.os.Build.MODEL))))
+        // no Bluetooth on the phone in the tests: the keys say nothing about it
+        assertEquals(null, VolumeControl(androidx.test.core.app.ApplicationProvider.getApplicationContext()).step(up = true).bluetooth)
+    }
 }

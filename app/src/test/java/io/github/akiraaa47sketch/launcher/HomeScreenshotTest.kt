@@ -757,6 +757,35 @@ class HomeScreenshotTest {
     }
 
     /** The volume keys: the glass bar comes out of the left side, filled as loud as the sound is. */
+    /** On Bluetooth headphones: the Bluetooth sign in the bar and the name of the device beside it, in blue. */
+    @Test
+    fun volumeBarBluetooth() {
+        val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)
+        render {
+            Home(it)
+            VolumeHud(
+                events = events,
+                initialLevel = { 0.5f },
+                onSet = { v -> v },
+                left = true,
+                modifier = Modifier.fillMaxSize(),
+                levels = object : io.github.akiraaa47sketch.launcher.data.VolumeLevels {
+                    override fun level(stream: io.github.akiraaa47sketch.launcher.data.VolumeStream) = 0.5f
+                    override fun set(stream: io.github.akiraaa47sketch.launcher.data.VolumeStream, fraction: Float) = fraction
+                },
+                fill = io.github.akiraaa47sketch.launcher.ui.volume.volumeFill(
+                    io.github.akiraaa47sketch.launcher.data.VolumeColor.Blue,
+                    io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors(),
+                ),
+            )
+        }
+        compose.mainClock.autoAdvance = false
+        events.tryEmit(VolumeEvent(0.44f, bluetooth = "Galaxy Buds2 Pro"))
+        compose.mainClock.advanceTimeBy(900)
+        compose.onNodeWithContentDescription("Som no Galaxy Buds2 Pro").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/volume_bluetooth.png")
+    }
+
     @Test
     fun volumeBar() {
         val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)

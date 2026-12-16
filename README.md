@@ -223,6 +223,23 @@ Os menus (configurações, menu do app etc.) são de **vidro fosco**: o papel de
 parede atrás fica desfocado e, no Android 12 ou mais novo, a tela inicial
 também.
 
+### Movimento
+
+As animações usam molas, como no iPhone: começam com a velocidade do dedo e
+assentam sem tremer.
+
+- Os **painéis** sobem com uma mola. Para fechar, **puxe para baixo**: pela
+  alça no topo, ou em qualquer parte quando o conteúdo já está no começo. Se
+  você soltar antes, ele volta. Atrás das configurações, a tela inicial
+  **recua** um pouco.
+- Os **interruptores** deslizam e a bolinha estica no meio do caminho.
+- A **pílula da opção escolhida** desliza de uma opção para a outra.
+- As **barras de ajuste** engrossam enquanto você arrasta e deslizam até o
+  valor quando você toca.
+- Ao **tocar** num app ou botão, ele afunda na hora e volta com um pequeno
+  quique.
+- Os **apps abrem crescendo a partir do ícone**.
+
 ## Papel de parede
 
 Segure o fundo → **Papel de parede**:
@@ -277,8 +294,14 @@ Na tela inicial, os botões de volume mostram uma **barra de vidro** no lado da
 tela, perto dos botões, como no iPhone: ela enche de baixo para cima conforme
 o volume, estica um pouco quando você passa do máximo ou do mínimo, e dá para
 **arrastar o dedo nela** para ajustar. Ela some sozinha. Em **Configurações →
-Volume** você escolhe o lado (esquerda ou direita) ou desliga para voltar à
-barra do sistema.
+Volume** você escolhe o lado (esquerda ou direita) e a **cor da barra**
+(*Branco*, *Cor do tema* ou azul, ciano, verde, amarelo, laranja, vermelho, rosa
+e roxo), ou desliga para voltar à barra do sistema.
+
+Com o som saindo num **fone ou caixa Bluetooth**, o alto-falante embaixo da
+barra vira o **símbolo do Bluetooth**. Na tela inicial, um balão de vidro sai
+de trás da barra com o **nome do aparelho** (ex.: *Galaxy Buds2 Pro*). Por cima
+dos outros apps aparece só o símbolo, para a barra não atrapalhar os toques.
 
 O botão **•••** embaixo da barra abre os **outros volumes**: **toque**,
 **notificações**, **alarme** e **chamadas**, cada um com sua barrinha para

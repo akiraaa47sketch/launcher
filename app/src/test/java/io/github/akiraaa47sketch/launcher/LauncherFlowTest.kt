@@ -14,6 +14,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.ScreenEffect
@@ -209,6 +210,40 @@ class LauncherFlowTest {
         compose.waitForIdle()
         compose.onNodeWithText("Do celular").assertExists()
         compose.onRoot().captureRoboImage("screenshots/flow_wallpaper.png")
+    }
+
+    /** A sheet pulled down from its top goes away, like back does. */
+    @Test
+    fun pullingASheetDownClosesIt() {
+        compose.waitForIdle()
+        openHomeMenu()
+        compose.onNodeWithText("Configurações").performClick()
+        compose.waitForIdle()
+        // a short pull springs back
+        compose.onNodeWithText("Glass Launcher").performTouchInput {
+            swipeDown(startY = centerY, endY = centerY + 60f, durationMillis = 600)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("Taxa de atualização máxima").assertExists()
+        // a long one closes the sheet
+        compose.onNodeWithText("Glass Launcher").performTouchInput {
+            swipeDown(startY = centerY, endY = centerY + 900f, durationMillis = 300)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("Taxa de atualização máxima").assertDoesNotExist()
+        // the handle above the title pulls it down too
+        openHomeMenu()
+        compose.onNodeWithText("Configurações").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Glass Launcher").performTouchInput {
+            val handle = -19.dp.toPx()
+            swipeDown(startY = handle, endY = handle + 900f, durationMillis = 300)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("Taxa de atualização máxima").assertDoesNotExist()
     }
 
     /** The volume keys on the home screen: the glass bar instead of the system's. */

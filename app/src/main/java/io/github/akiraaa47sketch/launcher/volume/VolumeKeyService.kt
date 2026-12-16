@@ -37,6 +37,8 @@ import io.github.akiraaa47sketch.launcher.data.VolumeSide
 import io.github.akiraaa47sketch.launcher.island.IslandController
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
+import androidx.compose.ui.graphics.Color
+import io.github.akiraaa47sketch.launcher.ui.volume.volumeFill
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBar
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBarMetrics
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumePanelState
@@ -218,7 +220,8 @@ class VolumeKeyService : AccessibilityService() {
     private fun show(start: Float): MutableSharedFlow<VolumeEvent>? {
         overlay?.let { return it.events }
         val left = settings.volumeSide == VolumeSide.Left
-        val o = Overlay(this, start, left, ThemeColors(settings.colorMode.shift(null))) { hide() }
+        val theme = ThemeColors(settings.colorMode.shift(null))
+        val o = Overlay(this, start, left, theme, volumeFill(settings.volumeColor, theme)) { hide() }
         if (!o.added) {
             o.remove()
             return null
@@ -277,6 +280,7 @@ class VolumeKeyService : AccessibilityService() {
         start: Float,
         left: Boolean,
         theme: ThemeColors,
+        fill: Color,
         onHidden: () -> Unit,
     ) {
         val events = MutableSharedFlow<VolumeEvent>(
@@ -342,6 +346,7 @@ class VolumeKeyService : AccessibilityService() {
                             onHidden = { main.post(onHidden) },
                             levels = volume,
                             panel = panel,
+                            fill = fill,
                         )
                     }
                 }
