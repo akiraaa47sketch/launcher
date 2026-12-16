@@ -33,11 +33,13 @@ import androidx.compose.ui.semantics.semantics
 import io.github.akiraaa47sketch.launcher.ui.glass.cornerRadius
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import androidx.compose.ui.unit.min
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -261,6 +263,33 @@ fun ClockWidget(
     }
 }
 
+/** Just the time, as big as the widget lets it be; the digits that change roll up. */
+@Composable
+fun DigitalClockWidget(now: Long, is24h: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    val time = remember(now / 60_000L, is24h) { clockTexts(now, is24h).time }
+    GlassBox(
+        modifier = modifier
+            .pressable(pressedScale = 0.97f, bounce = true, onClick = onClick)
+            .semantics { contentDescription = "Relógio: $time" },
+        shape = GlassShape(m.s(28f)),
+        style = GlassStyle.Card,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // "12:45" is about 2.4 em wide: the digits fill the height, or the width if it is narrow
+            val size = min(maxHeight * 0.62f, maxWidth * 0.34f)
+            RollingText(
+                text = time,
+                style = gradientStyle(size.textSize(), FontWeight.Medium, theme).copy(textAlign = TextAlign.Center),
+                centered = true,
+                // the digits sit a little low in their line: they are lifted to the middle
+                modifier = Modifier.offset(y = -size * 0.04f),
+            )
+        }
+    }
+}
+
 // ---------------------------------------------------------------- weather
 
 @Composable
@@ -404,24 +433,29 @@ private data class Track(val id: String, val title: String, val subtitle: String
 /** A skip button pressed less than this long ago decides from which side the next song comes. */
 private const val SKIP_WINDOW_MS = 6_000L
 
-/** How the song on the card changes: from the side of the skip button pressed, or in place. */
+/**
+ * How the song on the card changes: from the side of the skip button pressed, or in place.
+ * The new song comes in over the old one, which only fades once the new one is
+ * mostly there: the card is never empty for a moment (that looked like a flicker).
+ */
 private fun trackChange(direction: Int): ContentTransform {
     val slide = spring(dampingRatio = 1f, stiffness = 240f, visibilityThreshold = IntOffset.VisibilityThreshold)
     val grow = spring(dampingRatio = 1f, stiffness = 240f, visibilityThreshold = 0.001f)
     val enter = if (direction == 0) {
-        fadeIn(tween(360, delayMillis = 80, easing = LinearOutSlowInEasing)) + scaleIn(grow, initialScale = 0.95f)
+        fadeIn(tween(240, easing = LinearOutSlowInEasing)) + scaleIn(grow, initialScale = 0.97f)
     } else {
         slideInHorizontally(slide) { w -> direction * w / 4 } +
-            fadeIn(tween(320, delayMillis = 70, easing = LinearOutSlowInEasing)) +
+            fadeIn(tween(220, easing = LinearOutSlowInEasing)) +
             scaleIn(grow, initialScale = 0.96f)
     }
     val exit = if (direction == 0) {
-        fadeOut(tween(180, easing = FastOutLinearInEasing)) + scaleOut(tween(240), targetScale = 1.03f)
+        fadeOut(tween(200, delayMillis = 140, easing = FastOutLinearInEasing)) + scaleOut(tween(340), targetScale = 1.02f)
     } else {
         slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { w -> -direction * w / 4 } +
-            fadeOut(tween(170, easing = FastOutLinearInEasing)) + scaleOut(tween(300), targetScale = 0.96f)
+            fadeOut(tween(180, delayMillis = 90, easing = FastOutLinearInEasing)) + scaleOut(tween(300), targetScale = 0.96f)
     }
-    return ContentTransform(enter, exit, sizeTransform = SizeTransform(clip = false))
+    // the new song is drawn over the old one
+    return ContentTransform(enter, exit, targetContentZIndex = 1f, sizeTransform = SizeTransform(clip = false))
 }
 
 /** A pause shorter than this isn't shown: it is the player going to the next song. */
@@ -432,6 +466,52 @@ private const val TAP_WAIT_MS = 2_500L
 
 /** A new song waits this long for the rest of its details: some players send them in parts. */
 private const val TRACK_SETTLE_MS = 90L
+
+/**
+ * Between two songs (or on a pause) some players say for a moment that nothing plays:
+ * the card only shows the song as stopped (faded, "▶ para continuar") if that lasts.
+ */
+private const val STOPPED_SETTLE_MS = 1_200L
+
+/**
+ * The cover, fading into a new one without flickering: the old picture stays opaque
+ * underneath while the new one comes over it (a plain crossfade shows the background
+ * through both halfway). The same picture again changes nothing.
+ */
+@Composable
+private fun CoverSwap(art: ImageBitmap?, alpha: Float, placeholder: @Composable () -> Unit) {
+    var under by remember { mutableStateOf(art) }
+    var over by remember { mutableStateOf(art) }
+    val fade = remember { Animatable(1f) }
+    LaunchedEffect(art) {
+        if (art === over) return@LaunchedEffect
+        // whatever was fully shown stays below, the new picture fades in on top
+        if (fade.value > 0.5f) under = over
+        over = art
+        fade.snapTo(0f)
+        fade.animateTo(1f, tween(360, easing = LinearOutSlowInEasing))
+        under = art
+    }
+    @Composable
+    fun Picture(picture: ImageBitmap?, layerAlpha: Float) {
+        if (picture != null) {
+            Image(
+                picture, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = layerAlpha },
+                contentScale = ContentScale.Crop, alpha = alpha,
+            )
+        } else {
+            Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = layerAlpha }, contentAlignment = Alignment.Center) {
+                placeholder()
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        val top = over
+        val bottom = under
+        if (bottom !== top) Picture(bottom, 1f)
+        Picture(top, if (bottom !== top) fade.value else 1f)
+    }
+}
 
 /**
  * What the play button shows. It changes at once when tapped, without waiting for
@@ -554,7 +634,11 @@ fun MediaWidget(
     val track = Track(trackId, title, subtitle, media.art, media.remembered)
     var shownTrack by remember { mutableStateOf(track) }
     LaunchedEffect(track) {
-        if (track.id != shownTrack.id) delay(TRACK_SETTLE_MS)
+        when {
+            track.id != shownTrack.id -> delay(TRACK_SETTLE_MS)
+            // the player going quiet for a moment (between songs) isn't shown
+            track.faded && !shownTrack.faded -> delay(STOPPED_SETTLE_MS)
+        }
         shownTrack = track
     }
     val playButton = rememberShownPlaying(media.isPlaying)
@@ -612,15 +696,9 @@ fun MediaWidget(
                         .background(Brush.linearGradient(theme.albumPlaceholder)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // a cover that comes after the song's name fades in
-                    Crossfade(t.art, Modifier.fillMaxSize(), tween(360), label = "cover") { art ->
-                        if (art != null) {
-                            Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = artAlpha)
-                        } else {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Glyph(Modifier.size(m.s(30f))) { note(theme.lavender.copy(alpha = 0.75f)) }
-                            }
-                        }
+                    // a cover that comes after the song's name fades in (over the old one, without a flicker)
+                    CoverSwap(t.art, artAlpha) {
+                        Glyph(Modifier.size(m.s(30f))) { note(theme.lavender.copy(alpha = 0.75f)) }
                     }
                 }
                 TextAt(

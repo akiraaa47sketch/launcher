@@ -258,7 +258,7 @@ fun GlassTile(
                     scaleX = s
                     scaleY = s
                 },
-            shape = GlassShape(size * 0.31f),
+            shape = GlassShape(size * TILE_CORNER),
             style = GlassStyle.Tile,
             contentAlignment = Alignment.Center,
             // an icon is one bitmap: cheaper drawn again than kept in a layer of its own
@@ -311,6 +311,9 @@ private fun BoxScope.NotificationBadge(count: Int, tile: Dp) {
         }
     }
 }
+
+/** How round the glass tiles of the apps are: radius / side (before the corner setting). */
+const val TILE_CORNER = 0.31f
 
 /** App icon in a glass tile, with its name below. */
 @Composable

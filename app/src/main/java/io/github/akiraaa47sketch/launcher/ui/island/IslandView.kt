@@ -148,6 +148,8 @@ data class IslandGeometry(
     val centerY: Int,
     /** How wide the camera hole is (0: the screen has none). */
     val hole: Int,
+    /** How tall the small island is, as a factor of its own height (the settings). */
+    val heightScale: Float = 1f,
 )
 
 /** The sizes of the island (in px) for a screen and its camera. */
@@ -159,10 +161,14 @@ class IslandSizes(private val geometry: IslandGeometry, private val density: Flo
      * (thinner when the camera is close to the top of the screen).
      */
     val height: Float = run {
-        if (geometry.hole <= 0) return@run dp(30f)
-        val h = (geometry.hole + dp(16f)).coerceIn(dp(30f), dp(38f))
-        val above = geometry.centerY - dp(2f)
-        if (h / 2f > above) max(geometry.hole + dp(8f), 2f * above) else h
+        val natural = run {
+            if (geometry.hole <= 0) return@run dp(30f)
+            val h = (geometry.hole + dp(16f)).coerceIn(dp(30f), dp(38f))
+            val above = geometry.centerY - dp(2f)
+            if (h / 2f > above) max(geometry.hole + dp(8f), 2f * above) else h
+        }
+        // the user's size, never less than the camera it goes around
+        (natural * geometry.heightScale).coerceAtLeast(if (geometry.hole > 0) geometry.hole + dp(4f) else dp(22f))
     }
 
     /** From the top of the screen. */

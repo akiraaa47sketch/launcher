@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.akiraaa47sketch.launcher.data.QuickSettings
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
 import io.github.akiraaa47sketch.launcher.data.AppCategory
 import io.github.akiraaa47sketch.launcher.data.AppDrop
@@ -84,6 +85,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** The media volume, which the volume keys change here with the launcher's own bar. */
     val volume = VolumeControl(application)
     val volumeEvents = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** What the control center's switches show and change. */
+    val quick = QuickSettings(application)
 
     /** Whether the volume keys show the launcher's bar now (not during a call, or when turned off). */
     fun handlesVolumeKeys(): Boolean = settings.value.volumeHud && volume.handlesKeys()
@@ -420,6 +424,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         apps.stop()
         media.stop()
+        quick.stop()
         wallpapers.close()
     }
 }

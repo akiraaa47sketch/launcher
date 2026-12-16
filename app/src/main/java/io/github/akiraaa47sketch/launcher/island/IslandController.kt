@@ -125,6 +125,9 @@ class IslandController(private val context: Context) : IslandActions {
     private var seenSerial = 0L
     private var lastNoticeKey: String? = null
 
+    /** Whether Android's pop-ups were last asked to be hidden (see [HeadsUp]); null: not yet. */
+    private var headsUpWanted: Boolean? = null
+
     /** What the island shows now. */
     var show: IslandShow by mutableStateOf(IslandShow.Hidden)
         private set
@@ -190,6 +193,7 @@ class IslandController(private val context: Context) : IslandActions {
     fun start() {
         if (started) return
         started = true
+        headsUpWanted = null
         screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive != false
         portrait = context.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
         geometry = measure()
@@ -220,6 +224,7 @@ class IslandController(private val context: Context) : IslandActions {
     fun stop() {
         if (!started) return
         started = false
+        hideHeadsUp(false)
         scope.cancel()
         media.stop()
         runCatching { context.unregisterReceiver(receiver) }
@@ -242,27 +247,35 @@ class IslandController(private val context: Context) : IslandActions {
     /** The phone turned, or the screen changed (a foldable opened). */
     fun configurationChanged(config: Configuration) {
         portrait = config.orientation != Configuration.ORIENTATION_LANDSCAPE
-        if (portrait) {
-            val g = measure()
-            if (g != geometry) {
-                geometry = g
-                val sizes = IslandSizes(g, context.resources.displayMetrics.density)
-                overlay?.update {
-                    x = g.centerX - g.screenWidth / 2
-                    width = sizes.windowWidth
-                }
-                settledSize?.let { pad?.place(it) }
-            }
-        }
+        if (portrait) relayout()
         update()
+    }
+
+    /** Measures the island again (the screen, or its place and size in the settings, changed). */
+    private fun relayout() {
+        val g = measure()
+        if (g == geometry) return
+        geometry = g
+        val sizes = IslandSizes(g, context.resources.displayMetrics.density)
+        overlay?.update {
+            x = g.centerX - g.screenWidth / 2
+            width = sizes.windowWidth
+        }
+        settledSize?.let { pad?.place(it) }
     }
 
     private fun readSettings() {
         val json = prefs.getString("settings", null)
         if (json == settingsJson) return
         settingsJson = json
+        val before = settings
         settings = LauncherSettings.fromJson(json)
+        // turned on again after the permission was given: it is tried again
+        headsUpWanted = null
         look = IslandLook(settings.islandColor, settings.islandGlow, settings.islandHaptics)
+        if (started && portrait && (before.islandOffset != settings.islandOffset || before.islandHeight != settings.islandHeight)) {
+            relayout()
+        }
         alert?.let { if (!wanted(it.alert)) alert = null }
         if (!settings.islandNotices) {
             banner = null
@@ -451,6 +464,17 @@ class IslandController(private val context: Context) : IslandActions {
             handler.postDelayed(refresh, (paused + IslandRules.MUSIC_GRACE_MS - now).coerceAtLeast(1))
         }
         set(next, animate = started && screenOn && portrait)
+        hideHeadsUp(started && s.island && s.islandNotices && s.islandHideHeadsUp && portrait)
+    }
+
+    /**
+     * Android's own pop-ups are hidden while the island tells the notifications (when
+     * the settings ask for it and the launcher may), and come back as soon as it doesn't.
+     */
+    private fun hideHeadsUp(hide: Boolean) {
+        if (hide == headsUpWanted) return
+        headsUpWanted = hide
+        HeadsUp.set(context, hide)
     }
 
     /**
@@ -652,20 +676,26 @@ class IslandController(private val context: Context) : IslandActions {
             0
         }.takeIf { it > 0 } ?: (24 * density).roundToInt()
         val hole = if (Build.VERSION.SDK_INT >= 29) cutout()?.let(::topHole) else null
+        // the user's place for it: lower or higher than the camera
+        val shift = (settings.islandOffset * density).roundToInt()
+        val lowest = (12 * density).roundToInt()
+        val scale = settings.islandHeightScale
         // a camera in the middle: the island goes around it; else it sits in the middle
         return if (hole != null && abs(hole.centerX() - width / 2f) < width * 0.15f) {
             IslandGeometry(
                 screenWidth = width,
                 centerX = hole.centerX().roundToInt(),
-                centerY = hole.centerY().roundToInt(),
+                centerY = (hole.centerY().roundToInt() + shift).coerceAtLeast(lowest),
                 hole = min(hole.width(), hole.height()).roundToInt(),
+                heightScale = scale,
             )
         } else {
             IslandGeometry(
                 screenWidth = width,
                 centerX = width / 2,
-                centerY = max(hole?.centerY()?.roundToInt() ?: 0, statusBar / 2),
+                centerY = (max(hole?.centerY()?.roundToInt() ?: 0, statusBar / 2) + shift).coerceAtLeast(lowest),
                 hole = 0,
+                heightScale = scale,
             )
         }
     }

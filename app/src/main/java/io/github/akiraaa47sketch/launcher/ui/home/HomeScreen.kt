@@ -196,6 +196,17 @@ interface HomeActions {
     fun mediaGrantAccess() {}
     fun homeMenu() {}
     fun swipeDown() {}
+
+    /** A swipe down pulls the control center: [distance] px so far. */
+    fun panelPull(distance: Float) {}
+
+    /**
+     * ...and lets it go at [velocity] px/s (positive: down); [far] when it went far
+     * enough to count as a swipe.
+     */
+    fun panelRelease(distance: Float, velocity: Float, far: Boolean) {
+        if (far) swipeDown()
+    }
     fun editNote(item: Long) {}
 
     /** Long press on a widget: edit the home screen with it selected. */
@@ -287,6 +298,7 @@ fun HomeScreen(
         val currentActions by rememberUpdatedState(actions)
         val currentEdit by rememberUpdatedState(editActions)
         val editing = edit != null
+        val cascade = LocalCascade.current
         CompositionLocalProvider(LocalMetrics provides metrics) {
             Column(
                 Modifier
@@ -309,14 +321,21 @@ fun HomeScreen(
                             },
                             onDragEnd = {
                                 val velocity = tracker.calculateVelocity().y
-                                if (total < 0f) currentActions.drawerRelease(-total, velocity)
-                                else if (total > 56.dp.toPx()) currentActions.swipeDown()
+                                if (total < 0f) {
+                                    currentActions.drawerRelease(-total, velocity)
+                                } else {
+                                    currentActions.panelRelease(total, velocity, far = total > 56.dp.toPx())
+                                }
                             },
-                            onDragCancel = { if (total < 0f) currentActions.drawerRelease(-total, 0f) },
+                            onDragCancel = {
+                                if (total < 0f) currentActions.drawerRelease(-total, 0f)
+                                else currentActions.panelRelease(0f, 0f, far = false)
+                            },
                             onVerticalDrag = { change, amount ->
                                 total += amount
                                 tracker.addPosition(change.uptimeMillis, change.position)
                                 currentActions.drawerPull((-total).coerceAtLeast(0f))
+                                currentActions.panelPull(total.coerceAtLeast(0f))
                             },
                         )
                     },
@@ -347,9 +366,9 @@ fun HomeScreen(
                             .dragSpot(drag, SpotInfo.Page(page)),
                     ) {
                         Spacer(Modifier.layoutId("top").height(topGap))
-                        blocks.forEach { block ->
+                        blocks.forEachIndexed { index, block ->
                             key(block.id) {
-                                Box(Modifier.layoutId(block.id).padding(top = metrics.y(block.gap))) {
+                                Box(Modifier.layoutId(block.id).padding(top = metrics.y(block.gap)).cascadeIn(cascade, index)) {
                                     when (block) {
                                         is WidgetRow -> WidgetRowView(block, page, model.layout, data, actions, edit, editActions, hosted, drag)
                                         is AppGrid -> AppGridView(block, page, model, settings, actions, edit, editActions, drag)
@@ -368,7 +387,9 @@ fun HomeScreen(
                         .height(metrics.y(14f)),
                 )
                 Spacer(Modifier.height(metrics.y(20.4f)))
-                BottomBar(edit, model, settings, pagerState.currentPage, actions, editActions, drag)
+                Box(Modifier.fillMaxWidth().cascadeIn(cascade, Int.MAX_VALUE)) {
+                    BottomBar(edit, model, settings, pagerState.currentPage, actions, editActions, drag)
+                }
                 Spacer(Modifier.height(max(bottomInset, 8.dp) + metrics.y(0.5f)))
             }
         }
@@ -587,6 +608,7 @@ private fun WidgetView(
                 )
                 WidgetKind.Search -> SearchBar(actions::openSearch, actions::openVoice, actions::openLens, fill)
                 WidgetKind.AnalogClock -> AnalogClockWidget(data.now, actions::openClock, fill)
+                WidgetKind.DigitalClock -> DigitalClockWidget(data.now, data.is24h, actions::openClock, fill)
                 WidgetKind.Agenda -> AgendaWidget(data.agenda, data.hasCalendar, data.now, actions::openCalendar, fill)
                 WidgetKind.Forecast -> ForecastWidget(data.weather, actions::weatherClick, fill)
                 WidgetKind.Note -> NoteWidget(item.text, { actions.editNote(item.id) }, fill)
@@ -1066,7 +1088,7 @@ private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActi
                             onClick = { bounds -> if (app != null) actions.openApp(app, bounds) else actions.emptySlot(slot) },
                             onLongClick = { actions.appMenu(app, slot) },
                             showLabel = false,
-                            iconScale = 0.94f,
+                            iconScale = 0.9f,
                             dragSource = drag?.let { d -> AppDragSource { a, start -> d.start(DragPayload.App(a, slot), start) } },
                             tileModifier = if (hidden || landing) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier,
                             folding = i == folding,

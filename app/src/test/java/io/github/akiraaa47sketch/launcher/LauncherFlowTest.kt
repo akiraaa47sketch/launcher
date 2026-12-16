@@ -16,6 +16,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.geometry.Offset
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.akiraaa47sketch.launcher.data.PageEffect
+import io.github.akiraaa47sketch.launcher.data.ScreenEffect
 import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import android.media.AudioManager
 import android.view.KeyEvent
@@ -69,12 +70,17 @@ class LauncherFlowTest {
         // the animations, further down
         val vm = compose.activity.viewModels()
         // (the chips scroll sideways: the sheet is scrolled to the row under them)
-        compose.onNodeWithText("Zoom ao voltar").performScrollTo()
+        compose.onNodeWithText("Ao sair de um app").performScrollTo()
         compose.onNodeWithText("Cartas").performClick()
-        compose.onNodeWithText("Zoom ao voltar").performClick()
+        // the first row of screen effects is the one after an app; the second, after unlocking
+        compose.onNodeWithText("Ao desbloquear o celular").performScrollTo()
+        compose.onAllNodesWithText("Nenhum")[0].performClick()
+        compose.onNodeWithText("Voltar ao visual original").performScrollTo()
+        compose.onAllNodesWithText("Zoom")[1].performClick()
         compose.waitForIdle()
         assertEquals(PageEffect.Cards, vm.settings.value.pageEffect)
-        assertEquals(false, vm.settings.value.zoomOnReturn)
+        assertEquals(ScreenEffect.None, vm.settings.value.returnEffect)
+        assertEquals(ScreenEffect.Zoom, vm.settings.value.unlockEffect)
         compose.onRoot().captureRoboImage("screenshots/flow_animations.png")
     }
 

@@ -103,15 +103,20 @@ class MediaRepository(private val context: Context, private val remembers: Boole
         )
     }
 
-    /** Keeps the song that plays, to show it after the player is closed. */
-    private fun remember(pkg: String?, title: String, artist: String, art: Bitmap?) {
+    /**
+     * Keeps the song that plays, to show it after the player is closed. [shown] is the
+     * picture the card shows of [art]: the remembered song keeps it, so the cover
+     * doesn't change (and flicker) when the player goes.
+     */
+    private fun remember(pkg: String?, title: String, artist: String, art: Bitmap?, shown: ImageBitmap?) {
         if (!remembers || title.isEmpty()) return
-        val track = "$pkg|$title|$artist|${art?.generationId}"
+        // the same picture comes again as a new bitmap with every update: it is told by the one shown
+        val track = "$pkg|$title|$artist|${shown?.let(System::identityHashCode)}"
         if (track == savedTrack) return
         savedTrack = track
         prefs.edit().putString("last_title", title).putString("last_artist", artist).apply()
         val thumb = art?.let { runCatching { Bitmap.createScaledBitmap(it, 160, 160 * it.height / it.width.coerceAtLeast(1), true) }.getOrNull() }
-        rememberedArt = thumb?.asImageBitmap()
+        rememberedArt = shown ?: thumb?.asImageBitmap()
         io.execute {
             runCatching {
                 if (thumb == null) artFile.delete()
@@ -238,8 +243,12 @@ class MediaRepository(private val context: Context, private val remembers: Boole
             ?: meta?.getBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON)
             ?: artFromUri(meta)
         if (bitmap !== lastBitmap) {
+            // Every update (a pause, a seek) reads the metadata again and brings the same
+            // cover as a new bitmap: the picture shown stays, or the card would fade
+            // between two equal covers and flicker.
+            val same = bitmap != null && lastArt != null && lastBitmap?.let { sameArt(it, bitmap) } == true
             lastBitmap = bitmap
-            lastArt = bitmap?.let { runCatching { it.asImageBitmap() }.getOrNull() }
+            if (!same) lastArt = bitmap?.let { runCatching { it.asImageBitmap() }.getOrNull() }
         }
         val title = meta?.getString(MediaMetadataCompat.METADATA_KEY_TITLE)
             ?: meta?.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE) ?: ""
@@ -260,7 +269,7 @@ class MediaRepository(private val context: Context, private val remembers: Boole
             _state.value = idleState(hasAccess = true)
             return
         }
-        remember(c.packageName, title, artist, bitmap)
+        remember(c.packageName, title, artist, bitmap, lastArt)
         _state.value = MediaState(
             hasAccess = true,
             active = title.isNotEmpty() || playing,
@@ -277,6 +286,10 @@ class MediaRepository(private val context: Context, private val remembers: Boole
                 shuffle == PlaybackStateCompat.SHUFFLE_MODE_GROUP,
         )
     }
+
+    /** Whether two covers are the same picture (the same pixels). */
+    private fun sameArt(a: Bitmap, b: Bitmap): Boolean =
+        a.width == b.width && a.height == b.height && runCatching { a.sameAs(b) }.getOrDefault(false)
 
     fun playPause() {
         val c = controller

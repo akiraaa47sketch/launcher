@@ -56,6 +56,7 @@ enum class WidgetKind(
     Media("Música", "Controle do que está tocando", 238.3f, 146f, 110f, 260f),
     Search("Pesquisa", "Barra de pesquisa", 374.4f, 53.8f, 44f, 90f),
     AnalogClock("Relógio analógico", "Ponteiros sobre vidro", 160f, 160f, 96f, 340f),
+    DigitalClock("Relógio digital", "Só as horas, em números grandes", 200.7f, 110f, 56f, 340f),
     Agenda("Agenda", "Os próximos eventos da semana", 374.4f, 160f, 90f, 340f),
     Forecast("Previsão", "O clima dos próximos dias", 374.4f, 132f, 100f, 240f),
     Note("Nota", "Um lembrete escrito por você", 180f, 140f, 60f, 340f),

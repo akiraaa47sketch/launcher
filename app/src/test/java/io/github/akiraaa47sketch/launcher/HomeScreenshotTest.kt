@@ -3,6 +3,10 @@ package io.github.akiraaa47sketch.launcher
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.graphicsLayer
+import io.github.akiraaa47sketch.launcher.ui.home.DigitalClockWidget
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -963,5 +967,80 @@ class HomeScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/island_settings_2.png")
         compose.onNodeWithText("Voltar ao padrão").performScrollTo()
         compose.onRoot().captureRoboImage("screenshots/island_settings_3.png")
+    }
+
+    /** The control center pulled down over the home screen, with notifications. */
+    @Test
+    fun controlCenter() {
+        val notices = listOf(
+            io.github.akiraaa47sketch.launcher.island.Notice(
+                key = "1", packageName = "com.whatsapp", app = "WhatsApp", title = "Ana",
+                text = "Chego em 10 minutos!", postedAt = now - 4 * 60_000L,
+            ),
+            io.github.akiraaa47sketch.launcher.island.Notice(
+                key = "2", packageName = "com.google.android.gm", app = "Gmail", title = "Fatura de dezembro",
+                text = "Sua fatura já está disponível.", postedAt = now - 2 * 3600_000L,
+            ),
+        )
+        val quick = io.github.akiraaa47sketch.launcher.data.QuickState(
+            wifi = true, bluetooth = true, hasTorch = true, brightness = 0.6f, canWriteSettings = true,
+        )
+        render {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                renderEffect = androidx.compose.ui.graphics.BlurEffect(50f, 50f, androidx.compose.ui.graphics.TileMode.Decal)
+            }) { Home(it) }
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
+            io.github.akiraaa47sketch.launcher.ui.panel.ControlCenter(
+                data = io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterData(
+                    now = now, is24h = true, battery = BatteryInfo(78, false), quick = quick,
+                    media = media, notices = notices, hasAccess = true,
+                ),
+                actions = object : io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions {},
+                progress = { 1f },
+                topInset = 46.dp,
+                bottomInset = 24.dp,
+            )
+        }
+        compose.onNodeWithText("Ana").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/control_center.png")
+    }
+
+    /** The digital clock widget: only the time, large. */
+    @Test
+    fun digitalClock() {
+        render {
+            Box(Modifier.fillMaxSize().padding(top = 120.dp, start = 16.dp, end = 16.dp)) {
+                DigitalClockWidget(now, true, {}, Modifier.fillMaxWidth().height(150.dp))
+            }
+        }
+        compose.onRoot().captureRoboImage("screenshots/digital_clock.png")
+    }
+
+    /** The glass turned off: solid, plain cards and tiles. */
+    @Test
+    fun glassOff() {
+        val settings = LauncherSettings().let { it.copy(glass = it.glass.copy(enabled = false)) }
+        render(settings) { Home(it) }
+        compose.onRoot().captureRoboImage("screenshots/glass_off.png")
+    }
+
+    /** The settings sheet: frosted, over the blurred home screen. */
+    @Test
+    fun frostedSettings() {
+        val settings = LauncherSettings()
+        render(settings) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                renderEffect = androidx.compose.ui.graphics.BlurEffect(50f, 50f, androidx.compose.ui.graphics.TileMode.Decal)
+            }) { Home(it) }
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                IslandSettingsContent(
+                    settings = settings, update = {}, serviceOn = true, notificationAccess = true,
+                    onService = {}, onAccess = {},
+                )
+            }
+        }
+        compose.onRoot().captureRoboImage("screenshots/frosted_settings.png")
+        compose.onNodeWithText("Posição (altura na tela)").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/island_position.png")
     }
 }

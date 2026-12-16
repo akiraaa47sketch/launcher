@@ -68,6 +68,15 @@ object LiveNotifications {
 
     private var listener: WeakReference<NotificationListenerService>? = null
 
+    private val shadeByKey = HashMap<String, Notice>()
+    private val _shade = MutableStateFlow<List<Notice>>(emptyList())
+
+    /**
+     * The notifications as the launcher's notification center lists them: the ones that
+     * come and go (messages, e-mails, reminders, downloads done…), newest first.
+     */
+    val shade: StateFlow<List<Notice>> = _shade.asStateFlow()
+
     /** Every notification at once, when the listener connects. */
     @MainThread
     fun reset(context: Context, all: List<StatusBarNotification>, ranking: NotificationListenerService.RankingMap? = null) {
@@ -76,13 +85,17 @@ object LiveNotifications {
         byKey.clear()
         told.clear()
         badgeByKey.clear()
+        shadeByKey.clear()
         for (sbn in all) {
             val note = read(context, sbn)
-            if (note != null) byKey[sbn.key] = note else readNotice(context, sbn)?.let { told[sbn.key] = said(it) }
+            val listed = readNotice(context, sbn, all = true)
+            if (listed != null) shadeByKey[sbn.key] = listed
+            if (note != null) byKey[sbn.key] = note else listed?.takeIf { isNews(sbn) }?.let { told[sbn.key] = said(it) }
             badge(context, sbn, ranking)
         }
         publish()
         publishBadges()
+        publishShade()
     }
 
     @MainThread
@@ -96,13 +109,22 @@ object LiveNotifications {
         }
         if (changed) publish()
         if (badge(context, sbn, ranking)) publishBadges()
-        if (note == null) tell(context, sbn, ranking)
+        // read once: the notification center lists it, the island may tell it
+        val listed = readNotice(context, sbn, all = true)
+        if (listed != null) {
+            shadeByKey[sbn.key] = listed
+            publishShade()
+        } else if (shadeByKey.remove(sbn.key) != null) {
+            publishShade()
+        }
+        if (note == null) tell(sbn, ranking, listed?.takeIf { isNews(sbn) })
     }
 
     @MainThread
     fun removed(key: String) {
         if (byKey.remove(key) != null) publish()
         if (badgeByKey.remove(key) != null) publishBadges()
+        if (shadeByKey.remove(key) != null) publishShade()
         told.remove(key)
         answered.remove(key)
         if (_notice.value?.key == key) _notice.value = null
@@ -117,9 +139,15 @@ object LiveNotifications {
         told.clear()
         answered.clear()
         badgeByKey.clear()
+        shadeByKey.clear()
         _notice.value = null
         publish()
         publishBadges()
+        publishShade()
+    }
+
+    private fun publishShade() {
+        _shade.value = shadeByKey.values.sortedByDescending { it.postedAt }
     }
 
     private fun publish() {
@@ -161,10 +189,9 @@ object LiveNotifications {
         return r.canShowBadge()
     }
 
-    /** Tells a notification that comes (a message…), unless it is old news or quiet. */
-    private fun tell(context: Context, sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap?) {
+    /** Tells a notification that comes (a message…), unless it is old news or quiet. [notice]: as the island tells it. */
+    private fun tell(sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap?, notice: Notice?) {
         val n = sbn.notification ?: return
-        val notice = readNotice(context, sbn)
         if (notice == null) {
             told.remove(sbn.key)
             return
@@ -197,6 +224,14 @@ object LiveNotifications {
     fun cancel(key: String) {
         listener?.get()?.let { runCatching { it.cancelNotification(key) } }
     }
+
+    /** Clears every notification that can be cleared ("Clear all" of the notifications). */
+    fun cancelAll() {
+        listener?.get()?.let { runCatching { it.cancelAllNotifications() } }
+    }
+
+    /** The notification listener (to ask for Do Not Disturb), while connected. */
+    internal val service: NotificationListenerService? get() = listener?.get()
 
     /**
      * Sends [text] as the answer of [action] (a Reply button), as the notifications would.
@@ -281,10 +316,23 @@ object LiveNotifications {
     }
 
     /**
+     * Whether a notification is news the island may tell: not a quiet one (progress,
+     * services, calls, timers…). See [readNotice].
+     */
+    private fun isNews(sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification ?: return false
+        val extras = n.extras ?: Bundle.EMPTY
+        if (n.category in QUIET) return false
+        if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return false
+        return !(extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+    }
+
+    /**
      * A notification that comes and goes (a message, an e-mail, a reminder), as the island
      * tells it; null for the ones that last, quiet ones (progress, services) and music.
+     * With [all], also the quiet ones that come and go (for the notification center).
      */
-    fun readNotice(context: Context, sbn: StatusBarNotification): Notice? {
+    fun readNotice(context: Context, sbn: StatusBarNotification, all: Boolean = false): Notice? {
         val n = sbn.notification ?: return null
         val pkg = sbn.packageName
         if (pkg == context.packageName) return null
@@ -292,9 +340,7 @@ object LiveNotifications {
         if (n.flags and lasting != 0) return null
         val extras = n.extras ?: Bundle.EMPTY
         if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return null
-        if (n.category in QUIET) return null
-        if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return null
-        if (extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)) return null
+        if (!all && !isNews(sbn)) return null
 
         val messages = messages(extras)
         val conversation = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -334,6 +380,7 @@ object LiveNotifications {
             clearable = sbn.isClearable,
             autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
             postedAt = sbn.postTime,
+            channel = if (Build.VERSION.SDK_INT >= 26) n.channelId else null,
         )
     }
 

@@ -89,6 +89,8 @@ data class Notice(
     val serial: Long = 0,
     /** Told with the phone locked: only that something came. */
     val locked: Boolean = false,
+    /** The app's channel it came in (where its pop-up can be turned off). */
+    val channel: String? = null,
 ) {
     /** Only that something came, for a locked phone: no names, no words, no buttons. */
     fun hidden(): Notice = copy(

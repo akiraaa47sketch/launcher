@@ -41,7 +41,7 @@ Android 8.0 ou mais novo.
 | Gesto | O que faz |
 |---|---|
 | Deslizar para cima (ou botão ⋮⋮⋮ da gaveta) | Gaveta com todos os apps em pastas e a busca (ela acompanha o dedo) |
-| Deslizar para baixo | Abre a barra de notificações |
+| Deslizar para baixo | Abre a **central de controle** com as notificações (ou a barra do Android, em Configurações) |
 | Deslizar para os lados | Outras páginas |
 | Tocar e segurar o fundo | Menu: editar, adicionar widget, papel de parede, aparência, configurações |
 | Tocar e segurar um widget | Entra no modo de edição com esse widget escolhido |
@@ -127,6 +127,27 @@ disso) ou desligar. Elas usam o mesmo **acesso às notificações** do card de
 música e respeitam os apps em que você desligou as marcas nas configurações do
 Android.
 
+## Central de controle e notificações
+
+Deslize para baixo em qualquer lugar da tela inicial: a central desce de vidro
+por cima de tudo (o fundo fica desfocado), acompanhando o dedo.
+
+- **Botões rápidos:** Wi‑Fi, dados móveis, Bluetooth, modo avião, lanterna,
+  Não perturbe, som (som → vibrar → silencioso) e rotação automática.
+  **Segure** um botão para abrir a página dele nas configurações do Android. O
+  Android não deixa apps ligarem Wi‑Fi, dados, Bluetooth e modo avião sozinhos
+  (desde o Android 10), então esses abrem o painel do sistema.
+- **Brilho** (com o **A** de brilho automático) e **volume** da mídia. Brilho e
+  rotação pedem, uma vez, a permissão *Modificar configurações do sistema*.
+- A **música** que está tocando, com ⏮ ⏯ ⏭.
+- As **notificações**: toque para abrir, deslize para o lado para limpar, ou
+  **Limpar tudo**. Precisa do acesso a notificações (o mesmo do card de música).
+- **Barra do Android** abre a barra de notificações do sistema.
+
+Para fechar: deslize para cima (ou puxe a alça de baixo), toque num espaço
+vazio, ou aperte Voltar/Início. Em **Configurações → Tela inicial → Puxar para
+baixo** dá para voltar a abrir a barra do Android em vez da central.
+
 ## Personalizar a tela inicial
 
 Segure um widget (ou segure o fundo → **Editar tela inicial**). No modo de
@@ -143,7 +164,7 @@ edição:
   página), **Fundo** (papel de parede) e **Pronto**.
 
 Widgets do próprio launcher: relógio, clima, bateria, música, pesquisa,
-relógio analógico, agenda da semana, previsão dos próximos dias, nota (um
+relógio analógico, **relógio digital** (só as horas, em números grandes), agenda da semana, previsão dos próximos dias, nota (um
 lembrete escrito por você), espaço vazio e linhas de apps. Em **De outros
 apps** aparecem os widgets dos apps instalados (Spotify, Google, Agenda…):
 eles ganham um fundo de vidro (o botão **vidro** do modo de edição tira esse
@@ -153,21 +174,31 @@ fundo, para widgets que já têm o próprio) e também podem ser redimensionados
 
 Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do painel:
 
-- **Vidro:** desfoque, cor do vidro, brilho das bordas, espessura, cantos
-  arredondados, **bloom** (um brilho em volta dos cards e ícones) e escurecer o
-  fundo.
+- **Vidro:** o **Efeito de vidro** pode ser desligado (cards e ícones com
+  fundo sólido, sem desfoque nem brilho: mais leve). Ligado: desfoque, cor do
+  vidro, brilho das bordas, espessura, **bloom** (um brilho em volta dos cards
+  e ícones). Sempre: cantos arredondados e escurecer o fundo.
 - **Cor:** *Automática* (segue as cores do papel de parede), roxo, azul, ciano,
   verde, amarelo, laranja, vermelho, rosa ou neutro.
 - **Apps:** tamanho dos ícones, 4 ou 5 colunas, a gaveta (*Biblioteca* ou
-  *Grade*), nomes dos apps e dock.
+  *Grade*), nomes dos apps e dock. Os ícones com fundo próprio (WhatsApp,
+  Telefone…) ficam um pouco menores e com os mesmos cantos do quadrado de vidro,
+  para caber dentro dele.
 - **Ícones temáticos:** os ícones numa cor só, a cor do launcher (a escolhida em
   **Cor**), como os ícones temáticos do Android. Os apps que têm um ícone de uma
   cor só (a maioria dos do Google e muitos outros) usam o deles; **Também nos
   outros apps** pinta os demais com o desenho do próprio ícone.
 - **Animações:** como as páginas passam (*Deslizar*, *Profundidade* ou
-  *Cartas*) e o zoom da tela inicial quando você volta de um app. Os pontinhos
-  das páginas acompanham o dedo.
+  *Cartas*) e os **efeitos de tela**: como a tela inicial aparece **ao sair de
+  um app** e **ao desbloquear o celular** — *Zoom*, *Desfoque* (entra em foco;
+  no Android 11 ou anterior vira um esmaecer), *Cascata* (os widgets e apps
+  sobem um depois do outro), *Círculo* (abre do meio da tela), *Subir*,
+  *Esmaecer* ou *Nenhum*. Os pontinhos das páginas acompanham o dedo.
 - **Voltar ao visual original** desfaz tudo.
+
+Os menus (configurações, menu do app etc.) são de **vidro fosco**: o papel de
+parede atrás fica desfocado e, no Android 12 ou mais novo, a tela inicial
+também.
 
 ## Papel de parede
 
@@ -268,10 +299,27 @@ sempre a mesma largura, então ela abre e fecha sem pular para os lados.
 - o que ela mostra: música; chamadas, timers e GPS; carregador; modo
   silencioso; fones;
 - **notificações**: ligar ou desligar, por quanto tempo ficam (2 a 15
-  segundos) e se mostram o conteúdo com o celular bloqueado (desligado: só
-  "Nova notificação");
-- aparência: a cor das barrinhas da música (*da capa*, *do tema* ou
-  *branco*), um **contorno colorido** em volta da ilha e **vibrar ao abrir**.
+  segundos), se mostram o conteúdo com o celular bloqueado (desligado: só
+  "Nova notificação") e **Esconder o pop-up do Android** (veja abaixo);
+- aparência: a **posição** (mais para baixo ou para cima da câmera) e o
+  **tamanho** (altura) da ilha, a cor das barrinhas da música (*da capa*, *do
+  tema* ou *branco*), um **contorno colorido** em volta da ilha e **vibrar ao
+  abrir**.
+
+**Esconder o pop-up do Android:** sem isso, uma notificação aparece na ilha e
+também no pop-up do próprio Android, um em cima do outro. O Android só deixa um
+app esconder esse pop-up com uma permissão dada uma vez pelo computador: ligue
+a *Depuração USB* (Opções do desenvolvedor), conecte o celular e rode
+
+```bash
+adb shell pm grant io.github.akiraaa47sketch.launcher android.permission.WRITE_SECURE_SETTINGS
+```
+
+(o botão na página da ilha copia o comando). Depois disso o pop-up some só
+enquanto a ilha mostra as notificações (tela em pé, ilha ligada) e volta sozinho
+quando ela não mostra (celular deitado, ilha ou opção desligada). Sem a
+permissão, dá para desligar o pop-up app por app nas configurações de
+notificação do Android.
 
 Ela usa o mesmo acesso de acessibilidade do volume (passos acima, em
 **Configurações → Ilha → Ligar a ilha**). Música, chamadas, timers e
@@ -301,6 +349,9 @@ na hora, acompanha o dedo e rola sem recriar nada.
 | Acesso a notificações | Card de música e ilha: ver o que está tocando (Spotify, YouTube Music, Deezer etc.), chamadas, timers e GPS. |
 | Acesso a todos os arquivos (Android 13+) ou Armazenamento (8.1 a 12) | Usar o papel de parede do celular por trás do vidro. |
 | Acessibilidade (Glass Launcher: volume e ilha) | Barra de volume e ilha por cima dos outros apps. Na tela inicial a barra de volume funciona sem isso. |
+| Modificar configurações do sistema | Brilho e rotação automática na central de controle. |
+| Acesso ao Não perturbe | O botão Não perturbe da central (com o acesso a notificações ele já funciona). |
+| `WRITE_SECURE_SETTINGS` (dada pelo computador, com adb) | Esconder o pop-up do Android enquanto a ilha mostra as notificações. |
 
 ## Atualizações
 

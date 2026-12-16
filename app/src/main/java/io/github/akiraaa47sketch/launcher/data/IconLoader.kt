@@ -46,9 +46,26 @@ object EmptyIconSource : IconSource {
  * from their icon when [all] is on, else keep theirs.
  */
 @Immutable
-data class IconTheme(val on: Boolean = false, val all: Boolean = true, val color: Int = 0) {
+data class IconTheme(
+    val on: Boolean = false,
+    val all: Boolean = true,
+    val color: Int = 0,
+    /**
+     * How round the icons that fill their square are (radius / side), the same as the
+     * glass tiles they sit in, so that they fit their shape.
+     */
+    val corner: Float = IconRenderer.DEFAULT_CORNER,
+) {
     /** Told apart in the cache: icons of another theme are other pictures. */
-    val tag: String get() = if (on) "#t${if (all) 1 else 0}${Integer.toHexString(color)}" else ""
+    val tag: String get() = buildString {
+        if (on) append("#t${if (all) 1 else 0}${Integer.toHexString(color)}")
+        if (corner != IconRenderer.DEFAULT_CORNER) append("#c${(corner * 100).roundToInt()}")
+    }
+
+    companion object {
+        /** The corner of the icons in tiles of [tileCorner] (radius / side), in steps (the cache isn't let go at every move). */
+        fun cornerFor(tileCorner: Float): Float = ((tileCorner.coerceIn(0.04f, 0.5f) * 25f).roundToInt() / 25f)
+    }
 }
 
 val LocalIconSource = staticCompositionLocalOf<IconSource> { EmptyIconSource }
@@ -91,7 +108,7 @@ class IconLoader(private val context: Context, private val apps: AppRepository) 
         }.getOrNull() ?: return@withContext null
         val bitmap = runCatching {
             val themed = if (theme.on) IconRenderer.renderThemed(drawable, sizePx, theme.color, theme.all) else null
-            (themed ?: IconRenderer.render(drawable, sizePx)).asImageBitmap()
+            (themed ?: IconRenderer.render(drawable, sizePx, theme.corner)).asImageBitmap()
         }.getOrNull()
         if (bitmap != null) cache.put(cacheKey, bitmap)
         bitmap
@@ -119,38 +136,55 @@ class IconLoader(private val context: Context, private val apps: AppRepository) 
 /**
  * Draws an app icon so it sits well inside a glass tile: adaptive icons with a
  * plain white background lose the background (the logo floats on the glass, like
- * Play Store, YouTube and Chrome in the reference); the others keep it, clipped to
- * a rounded square.
+ * Play Store, YouTube and Chrome in the reference); the others keep it, a little
+ * smaller and cut to the shape of the tile (the same roundness), so that they stay
+ * inside it.
  */
 object IconRenderer {
 
-    fun render(drawable: Drawable, size: Int): Bitmap {
+    /** The roundness of a full icon (radius / side) when nothing else is asked. */
+    const val DEFAULT_CORNER = 0.24f
+
+    /** How much of the icon box an icon with its own background takes (the logos alone take [LOGO_FILL]). */
+    private const val SHAPED_FILL = 0.9f
+
+    /**
+     * @param corner the roundness (radius / side) of the tile the icon sits in: an
+     *   icon that fills its square is cut to the same shape, so it fits inside the tile.
+     */
+    fun render(drawable: Drawable, size: Int, corner: Float = DEFAULT_CORNER): Bitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        // the square of an icon with a background, a little inside the box, with the tile's corners
+        val box = size * SHAPED_FILL
+        val inset = (size - box) / 2f
+        val clip = Path().apply {
+            val r = box * corner.coerceIn(0f, 0.5f)
+            addRoundRect(inset, inset, size - inset, size - inset, r, r, Path.Direction.CW)
+        }
         if (drawable is AdaptiveIconDrawable) {
             val background = drawable.background
             val foreground = drawable.foreground
-            val layer = size * 1.5f // the 108dp layer around the 72dp visible icon
             val floating = foreground != null &&
                 (background == null || isLightAndPlain(background)) &&
                 !isMostlyDark(foreground)
             if (floating) {
                 drawFitted(canvas, foreground!!, size)
             } else {
-                val clip = Path().apply {
-                    val r = size * 0.24f
-                    addRoundRect(0f, 0f, size.toFloat(), size.toFloat(), r, r, Path.Direction.CW)
-                }
                 canvas.clipPath(clip)
-                val o = ((size - layer) / 2f).toInt()
-                val l = layer.toInt()
+                val layer = box * 1.5f // the 108dp layer around the 72dp visible icon
+                val o = ((size - layer) / 2f).roundToInt()
+                val l = layer.roundToInt()
                 background?.setBounds(o, o, o + l, o + l)
                 background?.draw(canvas)
                 foreground?.setBounds(o, o, o + l, o + l)
                 foreground?.draw(canvas)
             }
         } else {
-            drawable.setBounds(0, 0, size, size)
+            // an old icon: its own shape, kept inside the tile's
+            canvas.clipPath(clip)
+            val i = inset.roundToInt()
+            drawable.setBounds(i, i, size - i, size - i)
             drawable.draw(canvas)
         }
         return bitmap

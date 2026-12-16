@@ -7,14 +7,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import io.github.akiraaa47sketch.launcher.BuildConfig
 import io.github.akiraaa47sketch.launcher.data.BadgeStyle
 import io.github.akiraaa47sketch.launcher.data.ColorMode
 import io.github.akiraaa47sketch.launcher.data.DrawerStyle
 import io.github.akiraaa47sketch.launcher.data.IslandColor
 import io.github.akiraaa47sketch.launcher.data.IslandTap
+import io.github.akiraaa47sketch.launcher.data.ISLAND_OFFSET_MAX
+import io.github.akiraaa47sketch.launcher.data.ISLAND_OFFSET_MIN
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.PageEffect
+import io.github.akiraaa47sketch.launcher.data.PullDown
+import io.github.akiraaa47sketch.launcher.data.ScreenEffect
 import io.github.akiraaa47sketch.launcher.data.VolumeSide
 import io.github.akiraaa47sketch.launcher.data.SystemWallpaperProblem
 import io.github.akiraaa47sketch.launcher.data.WallpaperSource
@@ -30,6 +35,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.check
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.dots
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.download
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.gear
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.glass as glassGlyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.handset
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.headphones
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home
@@ -50,7 +56,6 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speed
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.timer
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.vibrate
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.widgets
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.zoom
 import io.github.akiraaa47sketch.launcher.ui.sheets.ChoiceChips
 import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSlider
 import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSwitch
@@ -95,16 +100,25 @@ fun AppearanceContent(
     val g = settings.glass
     SheetTitle("Aparência", "As mudanças aparecem na hora atrás deste painel")
     SheetSection("Vidro")
-    GlassSlider("Desfoque", g.blur, { v -> glass { it.copy(blur = v) } })
-    GlassSlider("Cor do vidro", g.opacity, { v -> glass { it.copy(opacity = v) } })
-    GlassSlider("Brilho das bordas", g.edges, { v -> glass { it.copy(edges = v) } })
-    GlassSlider("Espessura", g.thickness, { v -> glass { it.copy(thickness = v) } })
-    GlassSlider("Cantos arredondados", g.corners, { v -> glass { it.copy(corners = v) } })
-    GlassSlider("Bloom (brilho em volta)", g.bloom, { v -> glass { it.copy(bloom = v) } }) {
-        if (it < 0.01f) "Desligado" else percent(it)
+    SheetRow(
+        "Efeito de vidro", { glassGlyph(it) },
+        if (g.enabled) "Cards e ícones de vidro sobre o papel de parede" else "Desligado: fundos sólidos, sem desfoque nem brilho",
+        trailing = { GlassSwitch(g.enabled) },
+    ) { glass { it.copy(enabled = !it.enabled) } }
+    if (g.enabled) {
+        GlassSlider("Desfoque", g.blur, { v -> glass { it.copy(blur = v) } })
+        GlassSlider("Cor do vidro", g.opacity, { v -> glass { it.copy(opacity = v) } })
+        GlassSlider("Brilho das bordas", g.edges, { v -> glass { it.copy(edges = v) } })
+        GlassSlider("Espessura", g.thickness, { v -> glass { it.copy(thickness = v) } })
     }
-    if (Build.VERSION.SDK_INT < 31 && g.bloom > 0.01f) {
-        SheetText("No Android 11 ou anterior o bloom aparece só em volta do vidro.")
+    GlassSlider("Cantos arredondados", g.corners, { v -> glass { it.copy(corners = v) } })
+    if (g.enabled) {
+        GlassSlider("Bloom (brilho em volta)", g.bloom, { v -> glass { it.copy(bloom = v) } }) {
+            if (it < 0.01f) "Desligado" else percent(it)
+        }
+        if (Build.VERSION.SDK_INT < 31 && g.bloom > 0.01f) {
+            SheetText("No Android 11 ou anterior o bloom aparece só em volta do vidro.")
+        }
     }
     GlassSlider("Escurecer o fundo", g.dim, { v -> glass { it.copy(dim = v) } }) {
         if (it < 0.01f) "Nada" else percent(it)
@@ -168,15 +182,29 @@ fun AppearanceContent(
         label = { it.title },
         onSelect = { effect -> update { it.copy(pageEffect = effect) } },
     )
-    SheetRow(
-        "Zoom ao voltar", { zoom(it) }, "A tela inicial se aproxima quando você sai de um app",
-        trailing = { GlassSwitch(settings.zoomOnReturn) },
-    ) { update { it.copy(zoomOnReturn = !it.zoomOnReturn) } }
+    SheetText("Ao sair de um app")
+    ChoiceChips(
+        options = ScreenEffect.entries,
+        selected = settings.returnEffect,
+        label = { it.title },
+        onSelect = { effect -> update { it.copy(returnEffect = effect) } },
+    )
+    SheetText("Ao desbloquear o celular")
+    ChoiceChips(
+        options = ScreenEffect.entries,
+        selected = settings.unlockEffect,
+        label = { it.title },
+        onSelect = { effect -> update { it.copy(unlockEffect = effect) } },
+    )
+    if (Build.VERSION.SDK_INT < 31 && (settings.returnEffect == ScreenEffect.Blur || settings.unlockEffect == ScreenEffect.Blur)) {
+        SheetText("No Android 11 ou anterior o desfoque vira um esmaecer.")
+    }
     SheetButton("Voltar ao visual original") {
         update {
             it.copy(
                 glass = GlassSettings(), colorMode = ColorMode.Auto, iconSize = 0.5f, columns = 4,
-                showLabels = true, showDock = true, pageEffect = PageEffect.Slide, zoomOnReturn = true,
+                showLabels = true, showDock = true, pageEffect = PageEffect.Slide,
+                returnEffect = ScreenEffect.Zoom, unlockEffect = ScreenEffect.Blur,
                 drawerStyle = DrawerStyle.Library, themedIcons = false, themedAll = true, badges = BadgeStyle.Dot,
             )
         }
@@ -252,6 +280,13 @@ fun SettingsContent(
         trailing = { GlassSwitch(drawerButton) },
         onClick = onDrawerButton,
     )
+    SheetText("Puxar para baixo na tela inicial abre")
+    ChoiceChips(
+        options = PullDown.entries,
+        selected = settings.pullDown,
+        label = { it.title },
+        onSelect = { pull -> update { it.copy(pullDown = pull) } },
+    )
     SheetSection("Ilha")
     SheetRow(
         "Ilha estilo iPhone", { island(it) },
@@ -325,6 +360,9 @@ fun IslandSettingsContent(
     notificationAccess: Boolean,
     onService: () -> Unit,
     onAccess: () -> Unit,
+    /** Whether the launcher may hide Android's pop-ups (a permission given from a computer). */
+    canHideHeadsUp: Boolean = false,
+    onCopyCommand: () -> Unit = {},
 ) {
     SheetTitle("Ilha", "Em volta da câmera, por cima de qualquer app")
     SheetRow(
@@ -406,14 +444,49 @@ fun IslandSettingsContent(
             if (settings.islandNoticeLocked) "Quem escreveu e a mensagem aparecem na tela de bloqueio" else "Bloqueado, só aparece o app",
             trailing = { GlassSwitch(settings.islandNoticeLocked) },
         ) { update { it.copy(islandNoticeLocked = !it.islandNoticeLocked) } }
+        SheetRow(
+            "Esconder o pop-up do Android", { bell(it) },
+            when {
+                !settings.islandHideHeadsUp -> "A notificação aparece na ilha e também no pop-up do sistema"
+                canHideHeadsUp -> "Ligado: só a ilha mostra as notificações que chegam"
+                else -> "Falta uma permissão: veja abaixo como dar"
+            },
+            trailing = { GlassSwitch(settings.islandHideHeadsUp) },
+        ) { update { it.copy(islandHideHeadsUp = !it.islandHideHeadsUp) } }
+        if (settings.islandHideHeadsUp && !canHideHeadsUp) {
+            SheetText(
+                "O Android só deixa esconder o pop-up com uma permissão dada uma vez pelo computador. " +
+                    "Ligue a depuração USB, conecte o celular e rode no computador:",
+            )
+            SheetRow(
+                "adb shell pm grant … WRITE_SECURE_SETTINGS", { download(it) },
+                "Toque para copiar o comando completo",
+                onClick = onCopyCommand,
+            )
+        }
         SheetText(
             "Toque na notificação para ler tudo, responder ou limpar; deslize para cima para dispensar. " +
-                "O app aberto na tela não aparece na ilha. Se a notificação aparecer duas vezes, desligue o " +
-                "\"pop-up\" (mostrar na tela) das notificações desse app nas configurações do Android.",
+                "O app aberto na tela não aparece na ilha. Sem a permissão acima, dá para desligar o " +
+                "\"pop-up\" (mostrar na tela) de cada app nas configurações de notificação do Android.",
         )
     }
 
     SheetSection("Aparência")
+    val span = (ISLAND_OFFSET_MAX - ISLAND_OFFSET_MIN).toFloat()
+    GlassSlider(
+        "Posição (altura na tela)", (settings.islandOffset - ISLAND_OFFSET_MIN) / span,
+        { v -> update { it.copy(islandOffset = (ISLAND_OFFSET_MIN + v * span).roundToInt()) } },
+    ) {
+        val dp = (ISLAND_OFFSET_MIN + it * span).roundToInt()
+        when {
+            dp == 0 -> "Na câmera"
+            dp > 0 -> "$dp dp abaixo"
+            else -> "${-dp} dp acima"
+        }
+    }
+    GlassSlider("Tamanho (altura da ilha)", settings.islandHeight, { v -> update { it.copy(islandHeight = v) } }) {
+        "${(75 + 50 * it).roundToInt()}%"
+    }
     SheetText("Cor das barrinhas da música")
     ChoiceChips(
         options = IslandColor.entries,
@@ -437,6 +510,7 @@ fun IslandSettingsContent(
                 islandCharging = d.islandCharging, islandRinger = d.islandRinger, islandHeadphones = d.islandHeadphones,
                 islandNoticeSeconds = d.islandNoticeSeconds, islandNoticeLocked = d.islandNoticeLocked,
                 islandTap = d.islandTap, islandColor = d.islandColor, islandGlow = d.islandGlow, islandHaptics = d.islandHaptics,
+                islandOffset = d.islandOffset, islandHeight = d.islandHeight, islandHideHeadsUp = d.islandHideHeadsUp,
             )
         }
     }
