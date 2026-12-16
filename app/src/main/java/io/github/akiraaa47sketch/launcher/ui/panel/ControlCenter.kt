@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,6 +56,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +68,7 @@ import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.data.QuickState
 import io.github.akiraaa47sketch.launcher.data.Ringer
 import io.github.akiraaa47sketch.launcher.island.Notice
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassBody
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
@@ -155,12 +159,27 @@ interface ControlCenterActions {
     fun mediaNext() {}
     fun mediaPrevious() {}
     fun mediaOpen() {}
+
+    /** The finger pulls the full control center [dy] px (positive: opening it). */
+    fun fullDragBy(dy: Float) {}
+
+    /** ...and lets it go at [velocity] px/s. */
+    fun fullDragEnd(velocity: Float) {}
+
+    /** From the full control center back to the notifications. */
+    fun closeFull() {}
+
+    /** A shortcut of the full control center. */
+    fun shortcut(shortcut: PanelShortcut) {}
+
+    /** Starts a timer of [minutes] in the clock app. */
+    fun startTimer(minutes: Int) {}
 }
 
 private val PtBr: Locale = Locale.forLanguageTag("pt-BR")
 
 /** The glass of the cards of the control center (more solid as the panel is). */
-private val LocalPanelGlass = staticCompositionLocalOf { panelGlass(0.6f) }
+internal val LocalPanelGlass = staticCompositionLocalOf { panelGlass(0.6f) }
 
 /**
  * The glass of the cards for an [opacity] of the panel (0..1): from the glass of the
@@ -184,13 +203,20 @@ private fun panelGlass(opacity: Float): GlassStyle {
  * solid ([opacity], 0..1), and as it comes down ([progress]).
  */
 @Composable
-fun ControlCenterBackdrop(opacity: Float, progress: () -> Float, modifier: Modifier = Modifier) {
+fun ControlCenterBackdrop(
+    opacity: Float,
+    progress: () -> Float,
+    modifier: Modifier = Modifier,
+    /** The full control center (0..1) darkens it a little more. */
+    full: () -> Float = { 0f },
+) {
     val color = Color(0xFF07040D).copy(alpha = 0.25f + 0.7f * opacity.coerceIn(0f, 1f))
     Box(
         modifier
             .fillMaxSize()
             .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
-            .background(color),
+            .background(color)
+            .drawBehind { drawRect(Color.Black.copy(alpha = 0.22f * full().coerceIn(0f, 1f))) },
     )
 }
 
@@ -208,10 +234,29 @@ fun ControlCenter(
     modifier: Modifier = Modifier,
     /** How solid the cards are (0..1); see [ControlCenterBackdrop]. */
     opacity: Float = 0.6f,
+    /** The full control center, pulled down over the notifications: 0 hidden .. 1 open. */
+    full: () -> Float = { 0f },
 ) {
     val glass = remember(opacity) { panelGlass(opacity) }
-    CompositionLocalProvider(LocalPanelGlass provides glass) {
-        ControlCenterContent(data, actions, progress, topInset, bottomInset, modifier)
+    val fullShown by remember { derivedStateOf { full() > 0f } }
+    // under the full control center the notifications are out of reach
+    val covered by remember { derivedStateOf { full() >= 0.5f } }
+    // the clearest quarter of the setting also takes the body of the glass away
+    GlassBody(0.5f * (opacity / 0.25f).coerceIn(0f, 1f)) {
+        CompositionLocalProvider(LocalPanelGlass provides glass) {
+            Box(modifier.fillMaxSize()) {
+                ControlCenterContent(
+                    data, actions, progress, full, topInset, bottomInset,
+                    if (covered) Modifier.clearAndSetSemantics { } else Modifier,
+                )
+                if (fullShown) {
+                    FullControlCenter(
+                        data, actions, full, topInset, bottomInset,
+                        Modifier.graphicsLayer { alpha = progress().coerceIn(0f, 1f) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -220,6 +265,7 @@ private fun ControlCenterContent(
     data: ControlCenterData,
     actions: ControlCenterActions,
     progress: () -> Float,
+    full: () -> Float,
     topInset: Dp,
     bottomInset: Dp,
     modifier: Modifier,
@@ -232,16 +278,28 @@ private fun ControlCenterContent(
     val closing = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && progress() < 1f && available.y > 0f) {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (progress() < 1f && available.y > 0f) {
                     current.dragBy(available.y)
+                    return Offset(0f, available.y)
+                }
+                // the full control center pulled part of the way: the finger moves it, not the list
+                if (full() > 0f && available.y != 0f) {
+                    current.fullDragBy(available.y)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y < 0f) {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y < 0f) {
                     current.dragBy(available.y)
+                    return Offset(0f, available.y)
+                }
+                // pulled down once more at the top: the full control center comes
+                if (available.y > 0f && progress() >= 1f) {
+                    current.fullDragBy(available.y)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
@@ -250,6 +308,10 @@ private fun ControlCenterContent(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (progress() < 1f) {
                     current.dragEnd(available.y)
+                    return available
+                }
+                if (full() > 0f) {
+                    current.fullDragEnd(available.y)
                     return available
                 }
                 return Velocity.Zero
@@ -268,6 +330,7 @@ private fun ControlCenterContent(
                 scaleY = s
                 transformOrigin = TransformOrigin(0.5f, 0f)
             }
+            .underFull(full)
             // a tap on the empty part closes it
             .pointerInput(Unit) { detectTapGestures { current.close() } },
     ) {

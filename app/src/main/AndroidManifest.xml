@@ -26,6 +26,8 @@
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- The timer of the full control center (started in the clock app). -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- Brightness and auto-rotate (the user allows it in the system's settings). -->
     <uses-permission
         android:name="android.permission.WRITE_SETTINGS"

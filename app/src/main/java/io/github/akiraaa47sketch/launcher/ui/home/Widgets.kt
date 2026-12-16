@@ -69,6 +69,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.geometry.Rect
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -263,39 +268,13 @@ fun ClockWidget(
     }
 }
 
-/** Just the time, as big as the widget lets it be; the digits that change roll up. */
-@Composable
-fun DigitalClockWidget(now: Long, is24h: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val m = LocalMetrics.current
-    val theme = LocalTheme.current
-    val time = remember(now / 60_000L, is24h) { clockTexts(now, is24h).time }
-    GlassBox(
-        modifier = modifier
-            .pressable(pressedScale = 0.97f, bounce = true, onClick = onClick)
-            .semantics { contentDescription = "Relógio: $time" },
-        shape = GlassShape(m.s(28f)),
-        style = GlassStyle.Card,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            // "12:45" is about 2.4 em wide: the digits fill the height, or the width if it is narrow
-            val size = min(maxHeight * 0.62f, maxWidth * 0.34f)
-            RollingText(
-                text = time,
-                style = gradientStyle(size.textSize(), FontWeight.Medium, theme).copy(textAlign = TextAlign.Center),
-                centered = true,
-                // the digits sit a little low in their line: they are lifted to the middle
-                modifier = Modifier.offset(y = -size * 0.04f),
-            )
-        }
-    }
-}
-
 // ---------------------------------------------------------------- weather
 
 @Composable
-fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = Modifier, live: Boolean = false) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
+    val time = rememberLiveSeconds(live)
     GlassBox(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
@@ -310,7 +289,7 @@ fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = M
             animationSpec = tween(500),
             label = "weatherArt",
         ) { (kind, isDay) ->
-            WeatherArt(kind = kind, isDay = isDay, modifier = Modifier.fillMaxSize())
+            WeatherArt(kind = kind, isDay = isDay, modifier = Modifier.fillMaxSize(), time = { time.value })
         }
         // the temperature rolls up when it gets warmer, down when it gets colder
         RollingTextAt(
@@ -361,9 +340,10 @@ fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = M
 // ---------------------------------------------------------------- battery
 
 @Composable
-fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier = Modifier, live: Boolean = false) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
+    val time = rememberLiveSeconds(live)
     // the ring fills up to the charge when it shows, and follows it after
     val fill = remember { Animatable(0f) }
     LaunchedEffect(battery.level) {
@@ -385,6 +365,37 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
             val arcSize = Size(size.width - sw, size.height - sw)
             val topLeft = Offset(sw / 2f, sw / 2f)
             drawArc(theme.track, 0f, 360f, false, topLeft, arcSize, style = Stroke(sw))
+            // the charge as water in the ring, waving; bubbles rise in it while charging
+            val inner = size.width / 2f - sw * 1.9f
+            val c = center
+            val drop = Path().apply { addOval(Rect(c.x - inner, c.y - inner, c.x + inner, c.y + inner)) }
+            clipPath(drop) {
+                val s = time.value
+                val surface = c.y + inner - 2f * inner * fill.value
+                val amp = inner * 0.06f
+                fun wave(phase: Float, speed: Float): Path = Path().apply {
+                    moveTo(c.x - inner, c.y + inner)
+                    for (i in 0..20) {
+                        val x = c.x - inner + 2f * inner * i / 20f
+                        lineTo(x, surface + amp * sin((i / 20f) * 2f * PI.toFloat() + s * speed + phase))
+                    }
+                    lineTo(c.x + inner, c.y + inner)
+                    close()
+                }
+                drawPath(wave(2f, 1.4f), theme.ring.last().copy(alpha = 0.16f))
+                drawPath(
+                    wave(0f, 2.1f),
+                    Brush.verticalGradient(theme.ring.map { it.copy(alpha = 0.3f) }, startY = surface, endY = c.y + inner),
+                )
+                if (battery.charging && s > 0f) {
+                    for (b in 0 until 4) {
+                        val p = (s * 0.45f + b * 0.25f) % 1f
+                        val x = c.x + inner * (-0.45f + 0.3f * b) + sin(s * 3f + b) * inner * 0.05f
+                        val y = c.y + inner - (c.y + inner - surface) * p
+                        drawCircle(Color.White.copy(alpha = 0.4f * (1f - p)), inner * 0.06f, Offset(x, y))
+                    }
+                }
+            }
             val sweep = 360f * fill.value
             if (sweep > 0.5f) {
                 drawArc(

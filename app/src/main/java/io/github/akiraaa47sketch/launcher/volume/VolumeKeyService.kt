@@ -398,6 +398,19 @@ class VolumeKeyService : AccessibilityService() {
             return runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }.getOrDefault(false)
         }
 
+        /** Takes a screenshot (Android 9+); false when the service is off. */
+        fun screenshot(): Boolean {
+            if (Build.VERSION.SDK_INT < 28) return false
+            val service = running ?: return false
+            return runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) }.getOrDefault(false)
+        }
+
+        /** Shows the system's power menu (turn off, restart); false when the service is off. */
+        fun powerMenu(): Boolean {
+            val service = running ?: return false
+            return runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) }.getOrDefault(false)
+        }
+
         /** Whether the user turned the service on in the accessibility settings. */
         fun isOn(context: Context): Boolean {
             val enabled = Settings.Secure.getString(

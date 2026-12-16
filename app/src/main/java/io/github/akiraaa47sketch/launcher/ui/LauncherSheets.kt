@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import io.github.akiraaa47sketch.launcher.BuildConfig
 import io.github.akiraaa47sketch.launcher.data.BadgeStyle
@@ -20,6 +21,7 @@ import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.PullDown
 import io.github.akiraaa47sketch.launcher.data.ScreenEffect
+import io.github.akiraaa47sketch.launcher.data.OpenEffect
 import io.github.akiraaa47sketch.launcher.data.VolumeColor
 import io.github.akiraaa47sketch.launcher.data.VolumeSide
 import io.github.akiraaa47sketch.launcher.ui.volume.volumeFill
@@ -72,7 +74,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.Palette
 
 /** The sheets opened from the home screen. */
-enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note, Volume, Island }
+enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note, Volume, Island, Clock }
 
 @Composable
 fun HomeMenuContent(
@@ -91,6 +93,14 @@ fun HomeMenuContent(
 }
 
 private fun percent(v: Float) = "${(v * 100).toInt()}%"
+
+/** How clear a part of the launcher is, with its original look named. */
+private fun clearness(v: Float, original: Float) = when {
+    v < 0.03f -> "Sólido"
+    v > 0.97f -> "Transparente"
+    abs(v - original) < 0.025f -> "Original"
+    else -> percent(v)
+}
 
 /** Sliders of the glass and the look of the apps; changes show right away. */
 @Composable
@@ -128,6 +138,18 @@ fun AppearanceContent(
     }
     GlassSlider("Escurecer o fundo", g.dim, { v -> glass { it.copy(dim = v) } }) {
         if (it < 0.01f) "Nada" else percent(it)
+    }
+    SheetSection("Transparência")
+    SheetText("Para a direita, mais transparente: só as bordas do vidro sobre o papel de parede")
+    // the sliders show how clear each part is; the settings keep how solid it is
+    GlassSlider("Tela inicial (ícones e widgets)", 1f - settings.homeGlass, { v -> update { it.copy(homeGlass = 1f - v) } }) {
+        clearness(it, 0.5f)
+    }
+    GlassSlider("Notificações e central", 1f - settings.panelOpacity, { v -> update { it.copy(panelOpacity = 1f - v) } }) {
+        clearness(it, 0.4f)
+    }
+    GlassSlider("Gaveta de apps", 1f - settings.drawerGlass, { v -> update { it.copy(drawerGlass = 1f - v) } }) {
+        clearness(it, 0.5f)
     }
     SheetSection("Cor")
     ChoiceChips(
@@ -201,6 +223,13 @@ fun AppearanceContent(
         label = { it.title },
         onSelect = { effect -> update { it.copy(pageEffect = effect) } },
     )
+    SheetText("Ao abrir um app")
+    ChoiceChips(
+        options = OpenEffect.entries,
+        selected = settings.openEffect,
+        label = { it.title },
+        onSelect = { effect -> update { it.copy(openEffect = effect) } },
+    )
     SheetText("Ao sair de um app")
     ChoiceChips(
         options = ScreenEffect.entries,
@@ -223,7 +252,7 @@ fun AppearanceContent(
             it.copy(
                 glass = GlassSettings(), colorMode = ColorMode.Auto, iconSize = 0.5f, columns = 4,
                 showLabels = true, showDock = true, pageEffect = PageEffect.Slide,
-                returnEffect = ScreenEffect.Zoom, unlockEffect = ScreenEffect.Blur,
+                returnEffect = ScreenEffect.Zoom, unlockEffect = ScreenEffect.Blur, openEffect = OpenEffect.Dive,
                 drawerStyle = DrawerStyle.Library, themedIcons = false, themedAll = true, badges = BadgeStyle.Dot,
             )
         }
@@ -325,13 +354,7 @@ fun SettingsContent(
         onSelect = { pull -> update { it.copy(pullDown = pull) } },
     )
     if (settings.pullDown == PullDown.Panel) {
-        GlassSlider("Fundo da central", settings.panelOpacity, { v -> update { it.copy(panelOpacity = v) } }) {
-            when {
-                it < 0.2f -> "Transparente"
-                it > 0.85f -> "Quase sólido"
-                else -> "${(it * 100).roundToInt()}%"
-            }
-        }
+        SheetText("A transparência da central fica em Aparência")
     }
     SheetSection("Ilha")
     SheetRow(
@@ -400,6 +423,17 @@ fun SettingsContent(
         if (hasCalendar) "Eventos aparecem no relógio e na agenda" else "Toque para permitir",
         onClick = onCalendar,
     )
+    SheetRow(
+        "Letras das músicas", { note(it) },
+        if (settings.lyricsOnline) "Ligado: o widget Letra da música busca no LRCLIB (lrclib.net) o nome da música e do artista"
+        else "Desligado: nada é enviado. Ligue para o widget Letra da música buscar as letras",
+        trailing = { GlassSwitch(settings.lyricsOnline) },
+    ) { update { it.copy(lyricsOnline = !it.lyricsOnline) } }
+    SheetRow(
+        "Widgets animados", { widgets(it) },
+        if (settings.liveWidgets) "O clima, a bateria e a água se mexem sozinhos" else "Desligado: os widgets ficam parados (gasta menos bateria)",
+        trailing = { GlassSwitch(settings.liveWidgets) },
+    ) { update { it.copy(liveWidgets = !it.liveWidgets) } }
     SheetSection("Sistema")
     SheetRow("Tela inicial padrão", { home(it) }, "Escolha o Glass Launcher como padrão", onClick = onDefaultHome)
     SheetRow("Baixar atualização", { download(it) }, "Abre a página de versões no GitHub", onClick = onUpdate)

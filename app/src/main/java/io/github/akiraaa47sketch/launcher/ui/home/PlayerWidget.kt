@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -132,7 +133,7 @@ internal object CoverLooks {
  * one before until its own is ready (no flash of the default colours in between).
  */
 @Composable
-private fun rememberCoverLook(art: ImageBitmap?): CoverLook? {
+internal fun rememberCoverLook(art: ImageBitmap?): CoverLook? {
     var look by remember { mutableStateOf(art?.let(CoverLooks::get) ?: art?.takeIf { CoverLooks.synchronous }?.let(CoverLooks::make)) }
     LaunchedEffect(art) {
         look = when {
@@ -142,6 +143,90 @@ private fun rememberCoverLook(art: ImageBitmap?): CoverLook? {
         }
     }
     return look
+}
+
+/** The colours of a cover, gliding from one song's to the next's (read them while drawing). */
+@Stable
+internal class CoverPaint(
+    val deep: State<Color>,
+    val deep2: State<Color>,
+    val accent: State<Color>,
+    val onAccent: State<Color>,
+)
+
+@Composable
+internal fun rememberCoverPaint(look: CoverLook?): CoverPaint {
+    val theme = LocalTheme.current
+    val fallback = remember(theme) {
+        CoverColors(
+            deep = theme(Color(0xFF2A1B4D)).toArgb(),
+            deep2 = theme(Color(0xFF130A26)).toArgb(),
+            accent = theme.violetLight.toArgb(),
+            onAccent = theme.playIcon.toArgb(),
+        )
+    }
+    val colors = look?.colors ?: fallback
+    // read while drawing: the colours changing redraws the card, it doesn't recompose it
+    val deep = animateColorAsState(Color(colors.deep), tween(700, easing = FastOutSlowInEasing), label = "deep")
+    val deep2 = animateColorAsState(Color(colors.deep2), tween(700, easing = FastOutSlowInEasing), label = "deep2")
+    val accent = animateColorAsState(Color(colors.accent), tween(700, easing = FastOutSlowInEasing), label = "accent")
+    val onAccent = animateColorAsState(Color(colors.onAccent), tween(700, easing = FastOutSlowInEasing), label = "onAccent")
+    return remember { CoverPaint(deep, deep2, accent, onAccent) }
+}
+
+/**
+ * The card of the players: the colours of the cover, the cover itself blurred across
+ * it, darker towards the bottom, with a thin rim coloured by the cover.
+ */
+@Composable
+internal fun BoxScope.CoverBackdrop(look: CoverLook?, paint: CoverPaint, corner: Dp, bottomShade: Float = 0.78f) {
+    val deep = paint.deep
+    val deep2 = paint.deep2
+    val accent = paint.accent
+    Box(
+        Modifier
+            .matchParentSize()
+            .clip(RoundedCornerShape(corner))
+            .drawBehind {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(deep.value.copy(alpha = 0.9f), deep2.value.copy(alpha = 0.95f)),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    ),
+                )
+            },
+    ) {
+        CoverSwap(look?.backdrop, alpha = 0.36f) {}
+    }
+    Box(
+        Modifier
+            .matchParentSize()
+            .drawBehind {
+                val r = corner.toPx()
+                drawRoundRect(
+                    Brush.verticalGradient(
+                        0f to deep.value.copy(alpha = 0.3f),
+                        0.55f to deep2.value.copy(alpha = 0.45f),
+                        1f to deep2.value.copy(alpha = bottomShade),
+                    ),
+                    cornerRadius = CornerRadius(r),
+                )
+                // a thin rim, lit from the top left and coloured by the cover at the bottom
+                val w = 1.dp.toPx()
+                drawRoundRect(
+                    Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.06f), accent.value.copy(alpha = 0.32f)),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    ),
+                    topLeft = Offset(w / 2, w / 2),
+                    size = Size(size.width - w, size.height - w),
+                    cornerRadius = CornerRadius(r - w / 2),
+                    style = Stroke(w),
+                )
+            },
+    )
 }
 
 /** A seek asked for: the bar shows it until the player tells where it is. */
@@ -184,20 +269,11 @@ fun PlayerWidget(
     val theme = LocalTheme.current
     val shownTrack = rememberShownTrack(media, sourceLabel)
     val look = rememberCoverLook(shownTrack.art)
-    val fallback = remember(theme) {
-        CoverColors(
-            deep = theme(Color(0xFF2A1B4D)).toArgb(),
-            deep2 = theme(Color(0xFF130A26)).toArgb(),
-            accent = theme.violetLight.toArgb(),
-            onAccent = theme.playIcon.toArgb(),
-        )
-    }
-    val colors = look?.colors ?: fallback
-    // read while drawing: the colours changing redraws the card, it doesn't recompose it
-    val deep = animateColorAsState(Color(colors.deep), tween(700, easing = FastOutSlowInEasing), label = "deep")
-    val deep2 = animateColorAsState(Color(colors.deep2), tween(700, easing = FastOutSlowInEasing), label = "deep2")
-    val accent = animateColorAsState(Color(colors.accent), tween(700, easing = FastOutSlowInEasing), label = "accent")
-    val onAccent = animateColorAsState(Color(colors.onAccent), tween(700, easing = FastOutSlowInEasing), label = "onAccent")
+    val paint = rememberCoverPaint(look)
+    val deep = paint.deep
+    val deep2 = paint.deep2
+    val accent = paint.accent
+    val onAccent = paint.onAccent
 
     val playButton = rememberShownPlaying(media.isPlaying)
     val playing = playButton.playing
@@ -231,52 +307,7 @@ fun PlayerWidget(
         bloom = false,
     ) {
         val cardShape = RoundedCornerShape(corner)
-        // the colours of the cover, with the cover itself blurred across the card
-        Box(
-            Modifier
-                .matchParentSize()
-                .clip(cardShape)
-                .drawBehind {
-                    drawRect(
-                        Brush.linearGradient(
-                            listOf(deep.value.copy(alpha = 0.9f), deep2.value.copy(alpha = 0.95f)),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        ),
-                    )
-                },
-        ) {
-            CoverSwap(look?.backdrop, alpha = 0.36f) {}
-        }
-        Box(
-            Modifier
-                .matchParentSize()
-                .drawBehind {
-                    val r = corner.toPx()
-                    // darker towards the bottom, where the controls are
-                    drawRoundRect(
-                        Brush.verticalGradient(
-                            0f to deep.value.copy(alpha = 0.3f),
-                            0.55f to deep2.value.copy(alpha = 0.45f),
-                            1f to deep2.value.copy(alpha = 0.78f),
-                        ),
-                        cornerRadius = CornerRadius(r),
-                    )
-                    // a thin rim, lit from the top left and coloured by the cover at the bottom
-                    val w = 1.dp.toPx()
-                    drawRoundRect(
-                        Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.06f), accent.value.copy(alpha = 0.32f)),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        ),
-                        topLeft = Offset(w / 2, w / 2),
-                        size = Size(size.width - w, size.height - w),
-                        cornerRadius = CornerRadius(r - w / 2),
-                        style = Stroke(w),
-                    )
-                },
-        )
+        CoverBackdrop(look, paint, corner)
 
         BoxWithConstraints(Modifier.matchParentSize()) {
             val side = m.x(18f)

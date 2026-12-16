@@ -131,6 +131,20 @@ import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSheet
 import io.github.akiraaa47sketch.launcher.ui.sheets.SheetRow
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import io.github.akiraaa47sketch.launcher.data.ClockColor
+import io.github.akiraaa47sketch.launcher.data.ClockFont
+import io.github.akiraaa47sketch.launcher.data.ClockStyle
+import io.github.akiraaa47sketch.launcher.data.WaterState
+import io.github.akiraaa47sketch.launcher.data.TimerWidgetState
+import io.github.akiraaa47sketch.launcher.data.LyricsText
+import io.github.akiraaa47sketch.launcher.data.Lyrics
+import io.github.akiraaa47sketch.launcher.data.LyricsQuery
+import io.github.akiraaa47sketch.launcher.data.LyricsState
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.runtime.mutableFloatStateOf
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassBody
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -1087,7 +1101,93 @@ class HomeScreenshotTest {
     @Test
     fun controlCenterClear() = controlCenter(LauncherSettings(panelOpacity = 0f), "screenshots/control_center_clear.png")
 
-    private fun controlCenter(settings: LauncherSettings, file: String) {
+    /** The full control center, pulled down once more over the notifications. */
+    @Test
+    fun fullControlCenter() {
+        controlCenter(LauncherSettings(), "screenshots/control_center_full.png", full = { 1f })
+        compose.onNodeWithContentDescription("Central de controle completa").assertExists()
+        compose.onNodeWithContentDescription("Não perturbe: desligado").assertExists()
+        compose.onNodeWithContentDescription("Wi‑Fi: ligado").assertExists()
+    }
+
+    /** Coming in: the modules on their way, one after the other. */
+    @Test
+    fun fullControlCenterHalfway() =
+        controlCenter(LauncherSettings(), "screenshots/control_center_full_halfway.png", full = { 0.55f })
+
+    /**
+     * Pulling down again at the top of the notifications brings the full control
+     * center; swiping up on it goes back to the notifications.
+     */
+    @Test
+    fun pullingAgainOpensTheFullControlCenter() {
+        var full by mutableFloatStateOf(0f)
+        var ended = 0
+        val actions = object : io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions {
+            override fun fullDragBy(dy: Float) {
+                full = (full + dy / 700f).coerceIn(0f, 1.1f)
+            }
+
+            override fun fullDragEnd(velocity: Float) {
+                ended++
+                full = if (velocity > 700f || (velocity > -700f && full > 0.4f)) 1f else 0f
+            }
+
+            override fun closeFull() {
+                full = 0f
+            }
+        }
+        controlCenter(LauncherSettings(), null, full = { full }, actions = actions)
+        compose.onNodeWithContentDescription("Central de controle completa").assertDoesNotExist()
+        compose.onRoot().performTouchInput {
+            swipeDown(startY = height * 0.3f, endY = height * 0.85f, durationMillis = 500)
+        }
+        compose.waitForIdle()
+        assertEquals(1f, full)
+        assertTrue(ended > 0)
+        compose.onNodeWithContentDescription("Central de controle completa").assertExists()
+        compose.onRoot().performTouchInput {
+            swipeUp(startY = height * 0.9f, endY = height * 0.15f, durationMillis = 400)
+        }
+        compose.waitForIdle()
+        assertEquals(0f, full)
+        compose.onNodeWithContentDescription("Central de controle completa").assertDoesNotExist()
+    }
+
+    /** The minutes of the timer module: one by one up to half an hour, then five by five. */
+    @Test
+    fun timerSteps() {
+        val minutes = io.github.akiraaa47sketch.launcher.ui.panel.timerMinutes(1)
+        assertEquals(1, minutes)
+        assertEquals(30, io.github.akiraaa47sketch.launcher.ui.panel.timerMinutes(30))
+        assertEquals(35, io.github.akiraaa47sketch.launcher.ui.panel.timerMinutes(31))
+        assertEquals(120, io.github.akiraaa47sketch.launcher.ui.panel.timerMinutes(80))
+        for (m in listOf(1, 7, 30, 35, 60, 120)) {
+            assertEquals(m, io.github.akiraaa47sketch.launcher.ui.panel.timerMinutes(io.github.akiraaa47sketch.launcher.ui.panel.timerSteps(m)))
+        }
+    }
+
+    /** The home screen made clear: only the edges of the glass over the wallpaper. */
+    @Test
+    fun homeClear() {
+        render(LauncherSettings(homeGlass = 0f)) { GlassBody(it.homeGlass) { Home(it) } }
+        compose.onRoot().captureRoboImage("screenshots/home_clear.png")
+    }
+
+    /** The home screen made almost solid. */
+    @Test
+    fun homeSolid() {
+        render(LauncherSettings(homeGlass = 1f)) { GlassBody(it.homeGlass) { Home(it) } }
+        compose.onRoot().captureRoboImage("screenshots/home_solid.png")
+    }
+
+    private fun controlCenter(
+        settings: LauncherSettings,
+        file: String?,
+        full: () -> Float = { 0f },
+        actions: io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions =
+            object : io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions {},
+    ) {
         val notices = listOf(
             io.github.akiraaa47sketch.launcher.island.Notice(
                 key = "1", packageName = "com.whatsapp", app = "WhatsApp", title = "Ana",
@@ -1105,21 +1205,24 @@ class HomeScreenshotTest {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 renderEffect = androidx.compose.ui.graphics.BlurEffect(50f, 50f, androidx.compose.ui.graphics.TileMode.Decal)
             }) { Home(it) }
-            io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterBackdrop(it.panelOpacity, progress = { 1f })
+            io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterBackdrop(it.panelOpacity, progress = { 1f }, full = full)
             io.github.akiraaa47sketch.launcher.ui.panel.ControlCenter(
                 data = io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterData(
                     now = now, is24h = true, battery = BatteryInfo(78, false), quick = quick,
                     media = media, notices = notices, hasAccess = true,
                 ),
-                actions = object : io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions {},
+                actions = actions,
                 progress = { 1f },
                 topInset = 46.dp,
                 bottomInset = 24.dp,
                 opacity = it.panelOpacity,
+                full = full,
             )
         }
-        compose.onNodeWithText("Ana").assertExists()
-        compose.onRoot().captureRoboImage(file)
+        // under the full control center the notifications are out of reach
+        if (full() < 0.5f) compose.onNodeWithText("Ana").assertExists()
+        else compose.onNodeWithText("Ana").assertDoesNotExist()
+        if (file != null) compose.onRoot().captureRoboImage(file)
     }
 
     /** The digital clock widget: only the time, large. */
@@ -1131,6 +1234,53 @@ class HomeScreenshotTest {
             }
         }
         compose.onRoot().captureRoboImage("screenshots/digital_clock.png")
+    }
+
+    /** Digital clocks with a personality: each font, stretched, coloured, with seconds and the date. */
+    @Test
+    fun digitalClockStyles() {
+        val styles = listOf(
+            ClockStyle(font = ClockFont.Tall, weight = 0.75f, stretch = 1f, color = ClockColor.Sunset, card = false),
+            ClockStyle(font = ClockFont.Serif, weight = 0.3f, date = true, color = ClockColor.Gold),
+            ClockStyle(font = ClockFont.Future, seconds = true, color = ClockColor.Ocean, size = 1f),
+            ClockStyle(font = ClockFont.Rounded, weight = 1f, color = ClockColor.Mint, date = true, card = false),
+            ClockStyle(font = ClockFont.Stencil, weight = 0.6f, stretch = 0.5f, color = ClockColor.Rose),
+            ClockStyle(font = ClockFont.Mono, weight = 0.2f, color = ClockColor.White),
+        )
+        render {
+            androidx.compose.foundation.layout.Column(
+                Modifier.fillMaxSize().padding(top = 48.dp, start = 16.dp, end = 16.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+            ) {
+                styles.forEach { style ->
+                    DigitalClockWidget(now, true, {}, Modifier.fillMaxWidth().height(if (style.stretch > 0.7f) 190.dp else 120.dp), style)
+                }
+            }
+        }
+        compose.onRoot().captureRoboImage("screenshots/digital_clock_styles.png")
+    }
+
+    /** The sheet where a digital clock gets its look, and a font picked in it. */
+    @Test
+    fun clockSheet() {
+        var style by mutableStateOf(ClockStyle(stretch = 0.6f, color = ClockColor.Ocean))
+        render {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                io.github.akiraaa47sketch.launcher.ui.ClockStyleContent(style, now, true) { next -> style = next }
+            }
+        }
+        compose.onRoot().captureRoboImage("screenshots/clock_sheet.png")
+        compose.onNodeWithContentDescription("Fonte Alta").performClick()
+        compose.waitForIdle()
+        assertEquals(ClockFont.Tall, style.font)
+        compose.onNodeWithContentDescription("Cor Pôr do sol").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(ClockColor.Sunset, style.color)
+        compose.onNodeWithText("Cartão de vidro").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse(style.card)
+        compose.onRoot().captureRoboImage("screenshots/clock_sheet_2.png")
     }
 
     /** The glass turned off: solid, plain cards and tiles. */
@@ -1159,5 +1309,123 @@ class HomeScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/frosted_settings.png")
         compose.onNodeWithText("Posição (altura na tela)").performScrollTo()
         compose.onRoot().captureRoboImage("screenshots/island_position.png")
+    }
+
+    private val lrc = """
+        [00:14.00]Debaixo do céu de vidro
+        [00:21.50]a cidade acende devagar
+        [00:29.00]
+        [00:35.00]cada luz é um aviso
+        [00:41.00]que a noite vai chegar
+        [00:47.00]e eu sigo o seu sinal
+        [00:53.00]até o fim do refrão
+        [00:59.00]
+        [01:05.00]sem medo do final
+    """.trimIndent()
+
+    private val found = LyricsState.Found(LyricsQuery("My Own Summer", "Deftones", 214_000), Lyrics(LyricsText.parse(lrc), synced = true))
+
+    private fun playfulPage(
+        timer: TimerWidgetState = TimerWidgetState(minutes = 25),
+        water: WaterState = WaterState(WaterState.dayOf(now), 5, 8),
+    ): HomeLayout {
+        var id = 3000L
+        val page = HomePage(
+            listOf(
+                WidgetRow(id++, 0f, 250f, listOf(WidgetItem.BuiltIn(id++, WidgetKind.Lyrics))),
+                WidgetRow(
+                    id++, 18f, 170f,
+                    listOf(
+                        WidgetItem.BuiltIn(id++, WidgetKind.Timer, style = timer.toJson()),
+                        WidgetItem.BuiltIn(id++, WidgetKind.Water, style = water.toJson()),
+                    ),
+                ),
+                WidgetRow(
+                    id++, 18f, 160f,
+                    listOf(WidgetItem.BuiltIn(id++, WidgetKind.Weather), WidgetItem.BuiltIn(id++, WidgetKind.Battery)),
+                ),
+            ),
+        )
+        return layout.copy(pages = layout.pages + page)
+    }
+
+    /** The lyrics following the song (the line sung lit halfway), the timer, the water. */
+    @Test
+    fun lyricsAndPlayfulWidgets() {
+        val withPage = playfulPage()
+        val seeks = mutableListOf<Long>()
+        val kept = mutableMapOf<Long, String>()
+        var started = 0
+        val actions = object : HomeActions {
+            override fun mediaSeek(ms: Long) {
+                seeks += ms
+            }
+            override fun widgetState(item: Long, state: String) {
+                kept[item] = state
+            }
+            override fun startTimer(minutes: Int) {
+                started = minutes
+            }
+        }
+        val playing = data.copy(media = media.copy(position = 41_700), lyrics = found)
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage), data = playing, actions = actions) }
+        compose.onRoot().captureRoboImage("screenshots/playful_widgets.png")
+        compose.onNodeWithContentDescription("Timer: 25 minutos").assertExists()
+        compose.onNodeWithContentDescription("Água: 5 de 8 copos").assertExists()
+
+        // a tap on a line goes there in the song
+        compose.onNodeWithContentDescription("cada luz é um aviso").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(35_000L), seeks)
+
+        // a glass more, a glass less
+        compose.onNodeWithContentDescription("Água: 5 de 8 copos").performClick()
+        compose.waitForIdle()
+        assertEquals(6, WaterState.fromJson(kept.getValue(3004L)).countOn(now))
+        compose.onNodeWithContentDescription("Um copo a menos").performClick()
+        compose.waitForIdle()
+        assertEquals(4, WaterState.fromJson(kept.getValue(3004L)).countOn(now))
+
+        // the middle of the timer starts it
+        compose.onNodeWithContentDescription("Timer: 25 minutos").performClick()
+        compose.waitForIdle()
+        assertEquals(25, started)
+        val timer = TimerWidgetState.fromJson(kept.getValue(3003L))
+        assertTrue(timer.running(System.currentTimeMillis()))
+        assertEquals(25 * 60_000L, timer.total)
+    }
+
+    /** A timer running, the goal of water reached, a stormy night, a phone charging. */
+    @Test
+    fun playfulWidgetsRunning() {
+        val withPage = playfulPage(
+            timer = TimerWidgetState(minutes = 5, endsAt = System.currentTimeMillis() + 192_400, total = 300_000),
+            water = WaterState(WaterState.dayOf(now), 8, 8),
+        )
+        val stormy = data.copy(
+            lyrics = LyricsState.Loading(LyricsQuery("My Own Summer", "Deftones", 0)),
+            weather = data.weather?.copy(code = 95),
+            battery = BatteryInfo(64, true),
+        )
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage), data = stormy) }
+        compose.onRoot().captureRoboImage("screenshots/playful_widgets_running.png")
+        compose.onNodeWithText("meta batida!").assertExists()
+    }
+
+    /** Before the lyrics are looked up, the widget says what would be sent, and a tap turns it on. */
+    @Test
+    fun lyricsAskFirst() {
+        val withPage = playfulPage()
+        var enabled = false
+        val actions = object : HomeActions {
+            override fun enableLyrics() {
+                enabled = true
+            }
+        }
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage), data = data.copy(lyrics = LyricsState.Off), actions = actions) }
+        compose.onRoot().captureRoboImage("screenshots/lyrics_off.png")
+        compose.onNodeWithText("Ver a letra do que toca").performClick()
+        compose.waitForIdle()
+        assertTrue(enabled)
     }
 }

@@ -105,6 +105,20 @@ enum class VolumeColor(val title: String, val argb: Long?) {
     Purple("Roxo", 0xFFBF5AF2),
 }
 
+/** How an app opens from the launcher. */
+enum class OpenEffect(val title: String) {
+    /** The home screen dives toward the icon while the app grows out of it (like the iPhone). */
+    Dive("Mergulho"),
+    /** The app grows out of its icon. */
+    Icon("Do ícone"),
+    /** The app is uncovered from its icon outward. */
+    Reveal("Revelar"),
+    /** The app comes in softly, growing a little as it fades in. */
+    Soft("Suave"),
+    /** Android's own animation. */
+    System("Do sistema"),
+}
+
 /** What a tap on the small island does. */
 enum class IslandTap(val title: String) {
     /** Opens the island, with the controls (like holding it). */
@@ -146,6 +160,12 @@ data class LauncherSettings(
     val returnEffect: ScreenEffect = ScreenEffect.Zoom,
     /** How the home screen shows when the phone is unlocked. */
     val unlockEffect: ScreenEffect = ScreenEffect.Blur,
+    /** How an app opens. */
+    val openEffect: OpenEffect = OpenEffect.Dive,
+    /** The lyrics widget looks lyrics up on LRCLIB (sends the song's name and artist): off until turned on. */
+    val lyricsOnline: Boolean = false,
+    /** The widgets move on their own (the weather, the water of the battery and of the water widget). */
+    val liveWidgets: Boolean = true,
     /** What pulling down on the home screen opens. */
     val pullDown: PullDown = PullDown.Panel,
     /**
@@ -153,6 +173,13 @@ data class LauncherSettings(
      * and how much colour its cards have over the wallpaper.
      */
     val panelOpacity: Float = 0.6f,
+    /**
+     * How solid the glass of the home screen is (its icons, widgets, dock and folders):
+     * 0 clear, only the edges over the wallpaper; 0.5 the original look; 1 almost solid.
+     */
+    val homeGlass: Float = 0.5f,
+    /** The same for the drawer: its background and the tiles of its apps. */
+    val drawerGlass: Float = 0.5f,
     /** Two quick taps on an empty part of the home screen lock the phone. */
     val doubleTapLock: Boolean = true,
     val drawerStyle: DrawerStyle = DrawerStyle.Library,
@@ -232,8 +259,13 @@ data class LauncherSettings(
         put("pageEffect", pageEffect.name)
         put("returnEffect", returnEffect.name)
         put("unlockEffect", unlockEffect.name)
+        put("openEffect", openEffect.name)
+        put("lyricsOnline", lyricsOnline)
+        put("liveWidgets", liveWidgets)
         put("pullDown", pullDown.name)
         put("panelOpacity", panelOpacity.toDouble())
+        put("homeGlass", homeGlass.toDouble())
+        put("drawerGlass", drawerGlass.toDouble())
         put("doubleTapLock", doubleTapLock)
         put("drawerStyle", drawerStyle.name)
         if (libraryOrder.isNotEmpty()) put("libraryOrder", JSONArray(libraryOrder))
@@ -292,8 +324,13 @@ data class LauncherSettings(
                         if (o.optBoolean("zoomOnReturn", true)) d.returnEffect else ScreenEffect.None
                     },
                     unlockEffect = runCatching { ScreenEffect.valueOf(o.optString("unlockEffect")) }.getOrDefault(d.unlockEffect),
+                    openEffect = runCatching { OpenEffect.valueOf(o.optString("openEffect")) }.getOrDefault(d.openEffect),
+                    lyricsOnline = o.optBoolean("lyricsOnline", d.lyricsOnline),
+                    liveWidgets = o.optBoolean("liveWidgets", d.liveWidgets),
                     pullDown = runCatching { PullDown.valueOf(o.optString("pullDown")) }.getOrDefault(d.pullDown),
                     panelOpacity = o.optDouble("panelOpacity", d.panelOpacity.toDouble()).toFloat().coerceIn(0f, 1f),
+                    homeGlass = f("homeGlass", d.homeGlass),
+                    drawerGlass = f("drawerGlass", d.drawerGlass),
                     doubleTapLock = o.optBoolean("doubleTapLock", d.doubleTapLock),
                     drawerStyle = runCatching { DrawerStyle.valueOf(o.optString("drawerStyle")) }.getOrDefault(d.drawerStyle),
                     libraryOrder = o.optJSONArray("libraryOrder")?.let { a ->

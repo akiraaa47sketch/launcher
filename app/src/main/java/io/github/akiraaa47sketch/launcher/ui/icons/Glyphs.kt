@@ -782,6 +782,78 @@ object Glyphs {
         drawCircle(color, 1.3f * u, Offset(12f * u, 15.5f * u))
     }
 
+    // ------------------------------------------- the full control center
+
+    /** A calculator: a screen and a grid of keys. */
+    fun DrawScope.calculator(color: Color) = grid24 { u ->
+        val st = stroke(u)
+        drawRoundRect(color, Offset(5f * u, 2.8f * u), Size(14f * u, 18.4f * u), CornerRadius(2.6f * u), style = st)
+        drawRoundRect(color, Offset(7.6f * u, 5.4f * u), Size(8.8f * u, 3.4f * u), CornerRadius(0.8f * u))
+        for (row in 0 until 3) for (col in 0 until 3) {
+            drawCircle(color, 1.05f * u, Offset((8.4f + 3.6f * col) * u, (11.6f + 3f * row) * u))
+        }
+    }
+
+    /** A camera: the body, the bump on top and the lens. */
+    fun DrawScope.camera(color: Color) = grid24 { u ->
+        val st = stroke(u)
+        val body = Path().apply {
+            moveTo(4.5f * u, 7.5f * u)
+            lineTo(7.8f * u, 7.5f * u)
+            lineTo(9.4f * u, 5f * u)
+            lineTo(14.6f * u, 5f * u)
+            lineTo(16.2f * u, 7.5f * u)
+            lineTo(19.5f * u, 7.5f * u)
+            quadraticTo(21.5f * u, 7.5f * u, 21.5f * u, 9.5f * u)
+            lineTo(21.5f * u, 17.5f * u)
+            quadraticTo(21.5f * u, 19.5f * u, 19.5f * u, 19.5f * u)
+            lineTo(4.5f * u, 19.5f * u)
+            quadraticTo(2.5f * u, 19.5f * u, 2.5f * u, 17.5f * u)
+            lineTo(2.5f * u, 9.5f * u)
+            quadraticTo(2.5f * u, 7.5f * u, 4.5f * u, 7.5f * u)
+            close()
+        }
+        drawPath(body, color, style = st)
+        drawCircle(color, 3.6f * u, Offset(12f * u, 13.2f * u), style = st)
+    }
+
+    /** The corners of a frame: a screenshot. */
+    fun DrawScope.screenshot(color: Color) = grid24 { u ->
+        val sw = 1.9f * u
+        val a = 3.5f * u
+        val b = 20.5f * u
+        val l = 5f * u
+        for ((x, dx) in listOf(a to 1f, b to -1f)) for ((y, dy) in listOf(a to 1f, b to -1f)) {
+            drawLine(color, Offset(x, y), Offset(x + dx * l, y), sw, StrokeCap.Round)
+            drawLine(color, Offset(x, y), Offset(x, y + dy * l), sw, StrokeCap.Round)
+        }
+        drawCircle(color, 2.4f * u, Offset(12f * u, 12f * u))
+    }
+
+    /** Two screens, one over the other: mirroring the screen. */
+    fun DrawScope.mirror(color: Color) = grid24 { u ->
+        val st = stroke(u)
+        drawRoundRect(color, Offset(2.8f * u, 4f * u), Size(13.6f * u, 9.6f * u), CornerRadius(1.8f * u), style = st)
+        drawRoundRect(color, Offset(7.6f * u, 9.8f * u), Size(13.6f * u, 9.6f * u), CornerRadius(1.8f * u), style = st)
+    }
+
+    /** A battery with a plus: saving battery. */
+    fun DrawScope.batterySaver(color: Color, on: Boolean) = grid24 { u ->
+        val st = stroke(u)
+        drawRoundRect(color, Offset(7f * u, 4.2f * u), Size(10f * u, 17f * u), CornerRadius(2.2f * u), style = if (on) androidx.compose.ui.graphics.drawscope.Fill else st)
+        drawRoundRect(color, Offset(9.8f * u, 2.2f * u), Size(4.4f * u, 2f * u), CornerRadius(0.8f * u))
+        val mark = if (on) Color.Black.copy(alpha = 0.6f) else color
+        drawLine(mark, Offset(12f * u, 9.4f * u), Offset(12f * u, 16f * u), 1.9f * u, StrokeCap.Round)
+        drawLine(mark, Offset(8.7f * u, 12.7f * u), Offset(15.3f * u, 12.7f * u), 1.9f * u, StrokeCap.Round)
+    }
+
+    /** The power sign: a ring open at the top and a line through the gap. */
+    fun DrawScope.power(color: Color) = grid24 { u ->
+        val st = Stroke(2f * u, cap = StrokeCap.Round)
+        drawArc(color, 300f, 300f, false, Offset(4f * u, 4.6f * u), Size(16f * u, 16f * u), style = st)
+        drawLine(color, Offset(12f * u, 2.8f * u), Offset(12f * u, 11.6f * u), 2f * u, StrokeCap.Round)
+    }
+
     /** Four squares, one of them moving: arranging the folders. */
     fun DrawScope.arrange(color: Color) = grid24 { u ->
         val stroke = Stroke(1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)

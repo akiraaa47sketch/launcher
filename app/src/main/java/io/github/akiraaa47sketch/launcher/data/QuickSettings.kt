@@ -19,6 +19,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
@@ -51,6 +52,8 @@ data class QuickState(
     val ringer: Ringer = Ringer.Sound,
     val autoRotate: Boolean = false,
     val location: Boolean = false,
+    /** The battery saver is on. */
+    val powerSave: Boolean = false,
     /** The screen's brightness, 0..1 as the system's slider shows it. */
     val brightness: Float = 0.5f,
     val autoBrightness: Boolean = false,
@@ -117,6 +120,7 @@ class QuickSettings(private val context: Context) {
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             addAction(LocationManager.MODE_CHANGED_ACTION)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             @Suppress("DEPRECATION")
             addAction(ConnectivityManager.CONNECTIVITY_ACTION)
         }
@@ -166,6 +170,7 @@ class QuickSettings(private val context: Context) {
             if (Build.VERSION.SDK_INT >= 28) lm?.isLocationEnabled == true
             else lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true || lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
         }.getOrDefault(false)
+        val powerSave = runCatching { context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true }.getOrDefault(false)
         val raw = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 128)
         val auto = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) ==
             Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
@@ -180,6 +185,7 @@ class QuickSettings(private val context: Context) {
             ringer = ringer,
             autoRotate = rotate,
             location = location,
+            powerSave = powerSave,
             brightness = sliderOf(raw),
             autoBrightness = auto,
             canWriteSettings = canWriteSettings(),
@@ -291,6 +297,8 @@ class QuickSettings(private val context: Context) {
     fun bluetoothSettings(): Intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
     fun airplaneSettings(): Intent = Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
     fun locationSettings(): Intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+    fun batterySaverSettings(): Intent = Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+    fun castSettings(): Intent = Intent(Settings.ACTION_CAST_SETTINGS)
     fun dndAccessSettings(): Intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
 
     /** Where the user lets the launcher change the brightness and the rotation. */

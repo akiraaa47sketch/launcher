@@ -27,6 +27,8 @@ import io.github.akiraaa47sketch.launcher.data.IconLoader
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.LayoutStore
 import io.github.akiraaa47sketch.launcher.data.LibraryFolder
+import io.github.akiraaa47sketch.launcher.data.LyricsQuery
+import io.github.akiraaa47sketch.launcher.data.LyricsRepository
 import io.github.akiraaa47sketch.launcher.data.MediaRepository
 import io.github.akiraaa47sketch.launcher.data.PageFits
 import io.github.akiraaa47sketch.launcher.data.SettingsStore
@@ -49,6 +51,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -69,6 +72,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val wallpapers = WallpaperRepository(application, viewModelScope)
     val weather = WeatherRepository(application)
     val media = MediaRepository(application)
+    val lyrics = LyricsRepository(application)
     val widgets = WidgetHostManager(application)
     private val calendarRepository = CalendarRepository(application)
     private val usage = AppUsage(application)
@@ -141,6 +145,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             // widgets left behind by a setup that never finished
             layoutStore.layout.value?.let { widgets.deleteUnused(it.hostedIds) }
+        }
+        // the lyrics of what plays, looked up only when a lyrics widget is on the home screen
+        viewModelScope.launch {
+            combine(
+                media.state.map { LyricsQuery.of(it) }.distinctUntilChanged(),
+                settings.map { it.lyricsOnline }.distinctUntilChanged(),
+                layoutStore.layout.map { it?.hasWidget(WidgetKind.Lyrics) == true }.distinctUntilChanged(),
+            ) { query, online, shown -> Triple(query, online, shown) }
+                .collectLatest { (query, online, shown) ->
+                    // a song skipped right away isn't looked up
+                    if (query != null && online && shown) delay(350)
+                    lyrics.load(query, online, shown)
+                }
         }
         viewModelScope.launch {
             while (isActive) {
@@ -354,6 +371,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setNote(item: Long, text: String) = edit { it.withNote(item, text) }
+    fun setStyle(item: Long, style: String) = edit { it.withStyle(item, style) }
+
+    fun enableLyrics() = updateSettings { it.copy(lyricsOnline = true) }
+
+    fun retryLyrics() {
+        viewModelScope.launch { lyrics.retry() }
+    }
 
     fun toggleGlass(item: Long) = edit { layout ->
         val hosted = layout.item(item) as? WidgetItem.Hosted ?: return@edit layout

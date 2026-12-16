@@ -107,6 +107,10 @@ import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.data.Block
 import io.github.akiraaa47sketch.launcher.data.CalendarState
+import io.github.akiraaa47sketch.launcher.data.ClockStyle
+import io.github.akiraaa47sketch.launcher.data.LyricsState
+import io.github.akiraaa47sketch.launcher.data.TimerWidgetState
+import io.github.akiraaa47sketch.launcher.data.WaterState
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.MediaState
@@ -130,6 +134,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.image
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.join
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.page
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pencil
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.palette
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.split
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.trash
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.widgets
@@ -168,6 +173,9 @@ data class WidgetData(
     val media: MediaState = MediaState(),
     val mediaSourceLabel: String? = null,
     val liveProgress: Boolean = true,
+    val lyrics: LyricsState = LyricsState.Off,
+    /** The widgets move on their own (waves, clouds). */
+    val live: Boolean = true,
 )
 
 /** Everything the home screen can ask for. */
@@ -201,6 +209,19 @@ interface HomeActions {
     fun mediaGrantAccess() {}
     /** Jumps to [ms] into the song. */
     fun mediaSeek(ms: Long) {}
+
+    /** The lyrics widget asks to look lyrics up (the user agreed to it). */
+    fun enableLyrics() {}
+    fun retryLyrics() {}
+
+    /** What a widget keeps (the timer's minutes, the glasses of water), as its style. */
+    fun widgetState(item: Long, state: String) {}
+
+    /** Starts the clock app's timer for [minutes], without opening it. */
+    fun startTimer(minutes: Int) {}
+
+    /** The clock app's timers. */
+    fun showTimers() {}
     fun homeMenu() {}
     /** Two quick taps on an empty part of the home screen. */
     fun doubleTap() {}
@@ -217,6 +238,9 @@ interface HomeActions {
         if (far) swipeDown()
     }
     fun editNote(item: Long) {}
+
+    /** The look of a digital clock (from the bar of the home screen being edited). */
+    fun editClock(item: Long) {}
 
     /** Long press on a widget: edit the home screen with it selected. */
     fun widgetLongPress(block: Long, item: Long?) {}
@@ -237,6 +261,9 @@ interface EditActions {
     fun toPage(block: Long, page: Int) {}
     fun remove(block: Long, item: Long?) {}
     fun editNote(item: Long) {}
+
+    /** The look of a digital clock: its font, size, stretch and colour. */
+    fun editClock(item: Long) {}
     fun toggleGlass(item: Long) {}
     fun addWidget(page: Int, after: Long?) {}
     fun addPage() {}
@@ -639,8 +666,8 @@ private fun WidgetView(
                     now = data.now, is24h = data.is24h, calendar = data.calendar,
                     onClock = actions::openClock, onCalendar = actions::openCalendar, modifier = fill,
                 )
-                WidgetKind.Weather -> WeatherWidget(data.weather, actions::weatherClick, fill)
-                WidgetKind.Battery -> BatteryWidget(data.battery, actions::openBattery, fill)
+                WidgetKind.Weather -> WeatherWidget(data.weather, actions::weatherClick, fill, live = data.live && !editing)
+                WidgetKind.Battery -> BatteryWidget(data.battery, actions::openBattery, fill, live = data.live && !editing)
                 WidgetKind.Media -> MediaWidget(
                     media = data.media,
                     sourceLabel = data.mediaSourceLabel,
@@ -656,11 +683,42 @@ private fun WidgetView(
                 )
                 WidgetKind.Search -> SearchBar(actions::openSearch, actions::openVoice, actions::openLens, fill)
                 WidgetKind.AnalogClock -> AnalogClockWidget(data.now, actions::openClock, fill)
-                WidgetKind.DigitalClock -> DigitalClockWidget(data.now, data.is24h, actions::openClock, fill)
+                WidgetKind.DigitalClock -> DigitalClockWidget(
+                    data.now, data.is24h, actions::openClock, fill,
+                    style = remember(item.style) { ClockStyle.fromJson(item.style) },
+                )
                 WidgetKind.Agenda -> AgendaWidget(data.agenda, data.hasCalendar, data.now, actions::openCalendar, fill)
                 WidgetKind.Forecast -> ForecastWidget(data.weather, actions::weatherClick, fill)
                 WidgetKind.Note -> NoteWidget(item.text, { actions.editNote(item.id) }, fill)
                 WidgetKind.Spacer -> Box(fill)
+                WidgetKind.Lyrics -> LyricsWidget(
+                    media = data.media,
+                    lyrics = data.lyrics,
+                    sourceLabel = data.mediaSourceLabel,
+                    liveProgress = data.liveProgress && !editing,
+                    onPlayPause = actions::mediaPlayPause,
+                    onOpen = actions::mediaOpen,
+                    onGrantAccess = actions::mediaGrantAccess,
+                    onEnable = actions::enableLyrics,
+                    onRetry = actions::retryLyrics,
+                    onSeek = actions::mediaSeek,
+                    modifier = fill,
+                )
+                WidgetKind.Timer -> TimerWidget(
+                    state = remember(item.style) { TimerWidgetState.fromJson(item.style) },
+                    live = data.live && !editing,
+                    onChange = { actions.widgetState(item.id, it.toJson()) },
+                    onStart = actions::startTimer,
+                    onShowTimers = actions::showTimers,
+                    modifier = fill,
+                )
+                WidgetKind.Water -> WaterWidget(
+                    state = remember(item.style) { WaterState.fromJson(item.style) },
+                    now = data.now,
+                    live = data.live && !editing,
+                    onChange = { actions.widgetState(item.id, it.toJson()) },
+                    modifier = fill,
+                )
                 WidgetKind.Player -> PlayerWidget(
                     media = data.media,
                     sourceLabel = data.mediaSourceLabel,
@@ -967,6 +1025,9 @@ private fun EditBar(edit: EditState, layout: HomeLayout, currentPage: Int, actio
                     IconAction({ chevronRight(it) }, badge = "pág.") { actions.toPage(block.id, page + 1) }
                     if ((item as? WidgetItem.BuiltIn)?.kind == WidgetKind.Note) {
                         IconAction({ pencil(it) }) { actions.editNote(item.id) }
+                    }
+                    if ((item as? WidgetItem.BuiltIn)?.kind == WidgetKind.DigitalClock) {
+                        IconAction({ palette(it) }, badge = "estilo") { actions.editClock(item.id) }
                     }
                     if (item is WidgetItem.Hosted) {
                         IconAction({ glass(it, item.glass) }, badge = "vidro") { actions.toggleGlass(item.id) }

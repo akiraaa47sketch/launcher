@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.SystemClock
+import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -32,6 +34,9 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.akiraaa47sketch.launcher.data.PullDown
 import io.github.akiraaa47sketch.launcher.data.ScreenEffect
+import io.github.akiraaa47sketch.launcher.data.OpenEffect
+import io.github.akiraaa47sketch.launcher.data.ClockStyle
+import io.github.akiraaa47sketch.launcher.R
 import io.github.akiraaa47sketch.launcher.island.HeadsUp
 import io.github.akiraaa47sketch.launcher.island.Notice
 import io.github.akiraaa47sketch.launcher.ui.home.LocalCascade
@@ -39,8 +44,10 @@ import io.github.akiraaa47sketch.launcher.ui.home.TILE_CORNER
 import io.github.akiraaa47sketch.launcher.ui.home.RevealShape
 import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenter
 import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterBackdrop
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassBody
 import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions
 import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterData
+import io.github.akiraaa47sketch.launcher.ui.panel.PanelShortcut
 import io.github.akiraaa47sketch.launcher.ui.panel.QuickTile
 import kotlin.math.max
 import android.Manifest
@@ -57,6 +64,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.graphics.TransformOrigin
+import kotlinx.coroutines.async
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -190,6 +200,15 @@ private fun drawerSpring(open: Boolean) = if (open) DrawerOpenSpring else Drawer
 /** The control center opening and closing: quick, with a hint of bounce. */
 private val PanelSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.0005f)
 
+/** The dive into an app's icon (see [OpenEffect.Dive]): quick, easing into it. */
+private val DiveSpec = tween<Float>(320, easing = CubicBezierEasing(0.3f, 0f, 0.2f, 1f))
+
+/** The app starts growing this long after the screen starts diving. */
+private const val DIVE_LEAD_MS = 60L
+
+/** The full control center springs a little more: its modules land with a small bounce. */
+private val FullSpring = spring<Float>(dampingRatio = 0.76f, stiffness = 360f, visibilityThreshold = 0.0005f)
+
 /** The part of the home screen above [bottom] (px): the rest is under the drawer. */
 private class TopPart(private val bottom: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
@@ -218,6 +237,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val allApps by vm.apps.apps.collectAsStateWithLifecycle()
     val weather by vm.weather.weather.collectAsStateWithLifecycle()
     val media by vm.media.state.collectAsStateWithLifecycle()
+    val lyrics by vm.lyrics.state.collectAsStateWithLifecycle()
     val calendar by vm.calendar.collectAsStateWithLifecycle()
     val agenda by vm.agenda.collectAsStateWithLifecycle()
     val wallpaper by vm.wallpapers.wallpaper.collectAsStateWithLifecycle()
@@ -246,10 +266,17 @@ fun LauncherRoot(vm: LauncherViewModel) {
     var panelOpen by rememberSaveable { mutableStateOf(false) }
     val panelProgress = remember { Animatable(if (panelOpen) 1f else 0f) }
     val panelVelocity = remember { floatArrayOf(0f) }
+    // the full control center, pulled down once more over the notifications: 0 hidden .. 1 open
+    var fullOpen by rememberSaveable { mutableStateOf(false) }
+    val fullProgress = remember { Animatable(if (fullOpen) 1f else 0f) }
+    val fullVelocity = remember { floatArrayOf(0f) }
     // behind the menus: the wallpaper frosts and the home screen blurs
     val sheetFrost = remember { Animatable(0f) }
     // the home screen moving back behind the settings (not behind the menu of a held app: it may be carried)
     val recede = remember { Animatable(0f) }
+    // an app opening: the whole screen dives toward its icon (0 → 1), around this point (0..1 of the screen)
+    val dive = remember { Animatable(0f) }
+    val divePivot = remember { floatArrayOf(0.5f, 0.5f) }
     val drag = remember { DragController(scope) }
     drag.graphics = LocalGraphicsContext.current
     var pickFor by remember { mutableStateOf<Slot?>(null) }
@@ -258,6 +285,8 @@ fun LauncherRoot(vm: LauncherViewModel) {
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var edit by remember { mutableStateOf<EditState?>(null) }
     var noteFor by remember { mutableStateOf<Long?>(null) }
+    // the digital clock whose look is being changed
+    var clockFor by remember { mutableStateOf<Long?>(null) }
     var pickTarget by remember { mutableStateOf(PickTarget(0, null)) }
     var providers by remember { mutableStateOf<List<WidgetProvider>?>(null) }
     var useLocation by remember { mutableStateOf(vm.weather.useLocation) }
@@ -292,6 +321,26 @@ fun LauncherRoot(vm: LauncherViewModel) {
     }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    /** Opens a page of the system; false if there is none. */
+    fun startIntent(intent: Intent): Boolean =
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+
+    /** Starts the clock app's timer for [minutes] without opening it (its timers if it can't). */
+    fun startClockTimer(minutes: Int) {
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, minutes * 60)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        if (startIntent(intent)) {
+            toast(if (minutes == 1) "Timer de 1 minuto iniciado" else "Timer de $minutes minutos iniciado")
+        } else if (!startIntent(Intent(AlarmClock.ACTION_SHOW_TIMERS))) {
+            toast("Nenhum app de relógio encontrado")
+        }
+    }
+
+    fun showClockTimers() {
+        if (!startIntent(Intent(AlarmClock.ACTION_SHOW_TIMERS))) toast("Nenhum app de relógio encontrado")
+    }
 
     fun hasLocationPermission() =
         context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -416,6 +465,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
         when {
             drag.session != null -> drag.cancel()
             sheet != null -> sheet = null
+            panelOpen && fullOpen -> fullOpen = false
             panelOpen -> panelOpen = false
             menu != null -> menu = null
             openFolder != null -> openFolder = null
@@ -448,16 +498,51 @@ fun LauncherRoot(vm: LauncherViewModel) {
     BackHandler { closeOverlay() }
 
     fun launch(app: AppInfo, bounds: AndroidRect?) {
-        // the app grows out of its icon, as on the iPhone
-        val options = bounds?.let {
-            ActivityOptions.makeScaleUpAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
+        val effect = settings.openEffect
+        val options = when (effect) {
+            OpenEffect.System -> null
+            OpenEffect.Soft -> ActivityOptions.makeCustomAnimation(context, R.anim.app_open_enter, R.anim.app_open_exit).toBundle()
+            OpenEffect.Reveal -> bounds?.let {
+                ActivityOptions.makeClipRevealAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
+            }
+            // the app grows out of its icon, as on the iPhone
+            OpenEffect.Dive, OpenEffect.Icon -> bounds?.let {
+                ActivityOptions.makeScaleUpAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
+            }
         }
         val screenBounds = bounds?.let {
             val location = IntArray(2)
             view.getLocationOnScreen(location)
             AndroidRect(it).apply { offset(location[0], location[1]) }
         }
-        if (vm.apps.launch(app, screenBounds, options)) vm.opened(app) else toast("Não foi possível abrir ${app.label}")
+
+        fun start(): Boolean {
+            val ok = vm.apps.launch(app, screenBounds, options)
+            if (ok) vm.opened(app) else toast("Não foi possível abrir ${app.label}")
+            return ok
+        }
+        if (effect != OpenEffect.Dive || bounds == null || view.width <= 0 || view.height <= 0) {
+            start()
+            return
+        }
+        // the screen dives toward the icon while the app grows out of it
+        divePivot[0] = (bounds.exactCenterX() / view.width).coerceIn(0f, 1f)
+        divePivot[1] = (bounds.exactCenterY() / view.height).coerceIn(0f, 1f)
+        scope.launch {
+            dive.snapTo(0f)
+            val started = async {
+                delay(DIVE_LEAD_MS)
+                start()
+            }
+            dive.animateTo(1f, DiveSpec)
+            // the app didn't come (or the launcher is still in front a while later): back
+            if (!started.await()) {
+                dive.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 300f))
+                return@launch
+            }
+            delay(1500)
+            if (view.hasWindowFocus()) dive.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 300f))
+        }
     }
 
     /**
@@ -499,9 +584,30 @@ fun LauncherRoot(vm: LauncherViewModel) {
     }
 
     LaunchedEffect(panelOpen) {
+        // the full control center goes with the panel
+        if (!panelOpen) fullOpen = false
         val velocity = panelVelocity[0]
         panelVelocity[0] = 0f
         panelProgress.animateTo(if (panelOpen) 1f else 0f, PanelSpring, velocity)
+    }
+
+    /** How far the finger pulls down for the full control center to be all open (px). */
+    fun fullDistance() = (rootHeight * 0.3f).coerceAtLeast(1f)
+
+    /** Lets the full control center go: it springs open or back to the notifications. */
+    fun settleFull(open: Boolean, velocity: Float) {
+        fullVelocity[0] = velocity
+        if (open != fullOpen) {
+            fullOpen = open
+        } else {
+            scope.launch { fullProgress.animateTo(if (open) 1f else 0f, FullSpring, velocity) }
+        }
+    }
+
+    LaunchedEffect(fullOpen) {
+        val velocity = fullVelocity[0]
+        fullVelocity[0] = 0f
+        fullProgress.animateTo(if (fullOpen) 1f else 0f, FullSpring, velocity)
     }
     val panelHidden by remember { derivedStateOf { panelProgress.value <= 0f } }
 
@@ -551,6 +657,20 @@ fun LauncherRoot(vm: LauncherViewModel) {
     // the screen effects that take the wallpaper too: blurred into focus, a circle opening, from dark
     val screenLayer = remember {
         Modifier.graphicsLayer {
+            val d = dive.value
+            if (d > 0f) {
+                // into the icon: closer, softer, darker
+                val s = 1f + 0.22f * d
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(divePivot[0], divePivot[1])
+                alpha = 1f - 0.45f * d
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val radius = d * 16.dp.toPx()
+                    if (radius > 0.5f) renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                }
+                return@graphicsLayer
+            }
             val e = entrance.value.coerceIn(0f, 1f)
             if (e >= 1f) return@graphicsLayer
             when (entranceEffect) {
@@ -710,7 +830,13 @@ fun LauncherRoot(vm: LauncherViewModel) {
             else prepareEntrance(settings.returnEffect, unlock = false)
             // the control center doesn't stay open behind an app
             panelOpen = false
-            scope.launch { panelProgress.snapTo(0f) }
+            fullOpen = false
+            scope.launch {
+                panelProgress.snapTo(0f)
+                fullProgress.snapTo(0f)
+                // nor the dive into the app's icon: the screen is back in its place for the return
+                dive.snapTo(0f)
+            }
         }
     }
     LifecycleResumeEffect(Unit) {
@@ -725,6 +851,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
             // anything left half-way (an effect cut short) is finished at once
             entrance.value < 1f && !entrance.isRunning -> scope.launch { entrance.snapTo(1f) }
         }
+        if (dive.value > 0f && !dive.isRunning) scope.launch { dive.snapTo(0f) }
         onPauseOrDispose { entranceWait[0]?.cancel() }
     }
 
@@ -793,6 +920,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
             override fun mediaShuffle() = vm.media.toggleShuffle()
             override fun mediaOutput() = vm.media.openOutputSwitcher()
             override fun mediaSeek(ms: Long) = vm.media.seekTo(ms)
+            override fun enableLyrics() = vm.enableLyrics()
+            override fun retryLyrics() = vm.retryLyrics()
+            override fun widgetState(item: Long, state: String) = vm.setStyle(item, state)
+            override fun startTimer(minutes: Int) = startClockTimer(minutes)
+            override fun showTimers() = showClockTimers()
 
             override fun mediaOpen() {
                 if (!vm.media.openPlayer()) toast("Abra um app de música para controlar por aqui")
@@ -844,16 +976,17 @@ fun LauncherRoot(vm: LauncherViewModel) {
                 sheet = Sheet.Note
             }
 
+            override fun editClock(item: Long) {
+                clockFor = item
+                sheet = Sheet.Clock
+            }
+
             override fun widgetLongPress(block: Long, item: Long?) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 startEditing(block, item)
             }
         }
     }
-
-    /** Opens a page of the system; false if there is none. */
-    fun startIntent(intent: Intent): Boolean =
-        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 
     val askedWrite = remember { longArrayOf(0L) }
 
@@ -971,6 +1104,65 @@ fun LauncherRoot(vm: LauncherViewModel) {
                 settlePanel(false, 0f)
                 if (!vm.media.openPlayer()) toast("Abra um app de música para controlar por aqui")
             }
+
+            override fun fullDragBy(dy: Float) {
+                scope.launch {
+                    val f = fullProgress.value
+                    val d = dy / fullDistance()
+                    // pulled past open, it gives like rubber
+                    val next = if (d > 0f && f >= 1f) f + d * 0.22f else f + d
+                    fullProgress.snapTo(next.coerceIn(0f, 1.1f))
+                }
+            }
+
+            override fun fullDragEnd(velocity: Float) {
+                val f = fullProgress.value
+                val open = velocity > 700f || (velocity > -700f && f > 0.4f)
+                settleFull(open, velocity / fullDistance())
+            }
+
+            override fun closeFull() = settleFull(false, 0f)
+
+            override fun shortcut(shortcut: PanelShortcut) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val q = vm.quick
+                fun needAccess() {
+                    toast("Ligue o acesso de acessibilidade do Glass Launcher para isso")
+                    SystemActions.openAccessibility(context)
+                }
+                when (shortcut) {
+                    PanelShortcut.Calculator -> {
+                        val opened = startIntent(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR))
+                        if (!opened) {
+                            // not every calculator says it is one: its name tells
+                            val app = allApps.firstOrNull { it.label.contains("calc", ignoreCase = true) }
+                            if (app != null) launch(app, null) else toast("Nenhuma calculadora encontrada")
+                        }
+                    }
+                    PanelShortcut.Camera -> if (!startIntent(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))) toast("Nenhuma câmera encontrada")
+                    PanelShortcut.Alarm -> if (!startIntent(Intent(AlarmClock.ACTION_SHOW_ALARMS))) toast("Nenhum app de relógio encontrado")
+                    PanelShortcut.Timers -> if (!startIntent(Intent(AlarmClock.ACTION_SHOW_TIMERS))) toast("Nenhum app de relógio encontrado")
+                    PanelShortcut.Screenshot -> {
+                        // the panel goes away first, so the screenshot shows what is under it
+                        settlePanel(false, 0f)
+                        scope.launch {
+                            delay(700)
+                            if (!VolumeKeyService.screenshot()) needAccess()
+                        }
+                    }
+                    PanelShortcut.Location -> startIntent(q.locationSettings())
+                    PanelShortcut.BatterySaver -> if (!startIntent(q.batterySaverSettings())) SystemActions.openBattery(context)
+                    PanelShortcut.Mirror -> if (!startIntent(q.castSettings())) toast("O Android não tem a tela de espelhar")
+                    PanelShortcut.Lock -> if (!VolumeKeyService.lockScreen()) needAccess()
+                    PanelShortcut.Power -> if (!VolumeKeyService.powerMenu()) needAccess()
+                    PanelShortcut.Battery -> SystemActions.openBattery(context)
+                }
+            }
+
+            override fun startTimer(minutes: Int) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                startClockTimer(minutes)
+            }
         }
     }
 
@@ -1008,6 +1200,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
             }
 
             override fun editNote(item: Long) = actions.editNote(item)
+            override fun editClock(item: Long) = actions.editClock(item)
             override fun toggleGlass(item: Long) = vm.toggleGlass(item)
 
             override fun addWidget(page: Int, after: Long?) {
@@ -1151,6 +1344,8 @@ fun LauncherRoot(vm: LauncherViewModel) {
         battery = battery,
         media = media,
         mediaSourceLabel = mediaSourceLabel,
+        lyrics = lyrics,
+        live = settings.liveWidgets,
     )
     // the sheet shown last (its look is kept while it slides away)
     val lastSheet = remember { arrayOfNulls<Sheet>(1) }
@@ -1208,6 +1403,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                     }
                     .dragHost(drag),
             ) {
+                GlassBody(settings.homeGlass) {
                 HomeScreen(
                     modifier = homeLayer,
                     model = shownHome,
@@ -1224,9 +1420,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
                     drag = drag,
                     pageEffect = settings.pageEffect,
                 )
+                }
 
                 if (drawerComposed) {
                     Box(drawerLayer.then(if (drawerHidden) Modifier.clearAndSetSemantics { } else Modifier)) {
+                        GlassBody(settings.drawerGlass) {
                         AppDrawer(
                             apps = allApps,
                             labels = home.layout.labels,
@@ -1276,9 +1474,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             onArranged = vm::arrangeLibrary,
                             onResetOrder = if (settings.libraryOrder.isNotEmpty()) vm::resetLibraryOrder else null,
                         )
+                        }
                     }
                 }
 
+                GlassBody(settings.homeGlass) {
                 FolderPopup(
                     open = openFolder,
                     model = shownHome,
@@ -1297,10 +1497,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
                     onRename = vm::renameFolder,
                     drag = drag,
                 )
+                }
 
                 // the control center, pulled down over the home screen
                 if (!panelHidden) {
-                    ControlCenterBackdrop(settings.panelOpacity, progress = { panelProgress.value })
+                    ControlCenterBackdrop(settings.panelOpacity, progress = { panelProgress.value }, full = { fullProgress.value })
                     ControlCenter(
                         data = ControlCenterData(
                             now = now,
@@ -1316,6 +1517,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                         topInset = topInset,
                         bottomInset = bottomInset,
                         opacity = settings.panelOpacity,
+                        full = { fullProgress.value },
                     )
                 }
 
@@ -1553,6 +1755,20 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 addProvider(provider, pickTarget)
                             },
                         )
+
+                        Sheet.Clock -> {
+                            val id = clockFor
+                            val saved = (id?.let(home.layout::item) as? WidgetItem.BuiltIn)?.style.orEmpty()
+                            key(id) {
+                                // shown at once in the sheet; kept a moment later, once the finger rests
+                                var style by remember { mutableStateOf(ClockStyle.fromJson(saved)) }
+                                LaunchedEffect(style) {
+                                    delay(220)
+                                    if (id != null) vm.setStyle(id, style.toJson())
+                                }
+                                ClockStyleContent(style, now, is24h) { style = it }
+                            }
+                        }
 
                         Sheet.Note -> {
                             val id = noteFor

@@ -1,8 +1,8 @@
 # Glass Launcher
 
 Launcher de tela inicial para Android com efeito de vidro (glassmorphism):
-relógio, clima, bateria, música, pesquisa do Google, agenda, previsão, notas,
-widgets de outros apps, apps em blocos de vidro e dock. Apps e widgets mudam de
+relógio, clima, bateria, música (com a letra acompanhando), timer, água,
+pesquisa do Google, agenda, previsão, notas, widgets de outros apps, apps em blocos de vidro e dock. Apps e widgets mudam de
 lugar arrastando com o dedo, dá para redimensionar e trocar tudo, e o vidro se
 ajusta a qualquer papel de parede. A gaveta organiza os apps em pastas por
 categoria (como a Biblioteca de Apps do iPhone), os botões de volume mostram
@@ -147,10 +147,8 @@ Android.
 
 Deslize para baixo em qualquer lugar da tela inicial: a central desce de vidro
 por cima de tudo (o fundo fica desfocado e escurecido), acompanhando o dedo.
-Em **Configurações → Tela inicial → Fundo da central** você escolhe o quanto
-ela é transparente: mais para a esquerda o vidro deixa ver a tela inicial e o
-papel de parede por trás; mais para a direita o fundo escurece e os cards ficam
-quase sólidos.
+O quanto ela é transparente fica em **Aparência → Transparência →
+Notificações e central** (veja abaixo).
 
 - **Botões rápidos:** Wi‑Fi, dados móveis, Bluetooth, modo avião, lanterna,
   Não perturbe, som (som → vibrar → silencioso) e rotação automática.
@@ -168,6 +166,28 @@ Para fechar: deslize para cima (ou puxe a alça de baixo), toque num espaço
 vazio, ou aperte Voltar/Início. Em **Configurações → Tela inicial → Puxar para
 baixo** dá para voltar a abrir a barra do Android em vez da central.
 
+### Central completa (puxe de novo)
+
+Com as notificações abertas, **puxe para baixo mais uma vez**: a central de
+controle completa desce por cima, como a do iPhone. As notificações afundam e
+desfocam atrás, e os módulos chegam um depois do outro, com uma mola. Ela tem:
+
+- **Conexões** num bloco só: modo avião, dados, Wi‑Fi e Bluetooth.
+- A **música** tocando, nas cores da capa, com ⏮ ⏯ ⏭.
+- **Rotação**, **Som** e **Não perturbe**.
+- **Brilho** e **volume** em barras altas (segure o brilho para ligar o
+  automático; elas esticam como borracha nas pontas).
+- Atalhos: **lanterna, calculadora, câmera, alarmes, captura de tela,
+  localização, economia de bateria e espelhar tela**.
+- Um **timer**: arraste para o lado para escolher os minutos (o celular vibra a
+  cada um) e toque no ▶; o alarme é o do app Relógio.
+- A **bateria**, e botões para **bloquear**, **desligar** (o menu do botão
+  liga/desliga) e as configurações. Captura de tela, bloquear e desligar usam o
+  acesso de acessibilidade (o mesmo da ilha e do volume).
+
+Para voltar às notificações, deslize para cima, toque num espaço vazio ou em
+**Notificações**.
+
 ## Personalizar a tela inicial
 
 Segure um widget (ou segure o fundo → **Editar tela inicial**). No modo de
@@ -184,12 +204,47 @@ edição:
   página), **Fundo** (papel de parede) e **Pronto**.
 
 Widgets do próprio launcher: relógio, clima, bateria, música, **player de
-música** (veja abaixo), pesquisa,
-relógio analógico, **relógio digital** (só as horas, em números grandes), agenda da semana, previsão dos próximos dias, nota (um
+música** e **letra da música** (veja abaixo), pesquisa, relógio analógico,
+**relógio digital** (com fonte, tamanho e cor à sua escolha, veja abaixo),
+**timer**, **água**, agenda da semana, previsão dos próximos dias, nota (um
 lembrete escrito por você), espaço vazio e linhas de apps. Em **De outros
 apps** aparecem os widgets dos apps instalados (Spotify, Google, Agenda…):
 eles ganham um fundo de vidro (o botão **vidro** do modo de edição tira esse
 fundo, para widgets que já têm o próprio) e também podem ser redimensionados.
+
+### Relógio digital
+
+No modo de edição, escolha o relógio digital e toque em **estilo** na barra de
+baixo. Dá para mudar, vendo o relógio mudar na hora:
+
+- a **fonte**: *Clássica*, *Redonda*, *Serifa*, *Alta*, *Mono*, *Futurista* ou
+  *Estêncil*;
+- o **peso** (de bem fino a bem grosso), o **tamanho** e o **esticar** (os
+  números ficam altos e estreitos, como o relógio da tela de bloqueio do
+  iPhone; deixe a linha do widget mais alta para aproveitar);
+- a **cor**: lavanda, branco, pôr do sol, oceano, menta, ouro ou rosa;
+- e se mostra os **segundos**, a **data** em cima e o **cartão de vidro** atrás.
+
+Os números sempre cabem no widget, em qualquer fonte e tamanho.
+
+### Timer e água
+
+- **Timer:** gire o anel com o dedo para escolher de 1 a 60 minutos (o celular
+  vibra a cada minuto) e toque no meio para começar. O anel vai esvaziando com
+  o tempo que falta. O alarme é o do app Relógio, então toca mesmo com o
+  launcher fechado; toque no widget enquanto ele conta para ver o timer no
+  Relógio (e parar, se quiser).
+- **Água:** um copo que enche a cada toque, com a água balançando e bolhas
+  subindo. O **−** tira um copo, tocar na meta troca entre 6, 8, 10 e 12 copos
+  (de 250 ml), e o copo começa vazio a cada dia.
+
+### Widgets com vida
+
+Com **Configurações → Widgets animados** ligado (vem ligado), o clima se mexe
+(as nuvens passeiam, a chuva e a neve caem, o sol gira os raios, as estrelas
+piscam e o raio pisca), a carga da **bateria** vira água balançando dentro do
+anel (com bolhas enquanto carrega) e a água do copo balança. Eles só se mexem
+com a tela inicial à vista; desligue para gastar menos bateria.
 
 ## Aparência
 
@@ -199,6 +254,10 @@ Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do pain
   fundo sólido, sem desfoque nem brilho: mais leve). Ligado: desfoque, cor do
   vidro, brilho das bordas, espessura, **bloom** (um brilho em volta dos cards
   e ícones). Sempre: cantos arredondados e escurecer o fundo.
+- **Transparência:** três barras, para a **tela inicial (ícones e widgets)**,
+  as **notificações e a central** e a **gaveta de apps**. Para a direita fica
+  mais transparente, até restarem só as bordas do vidro sobre o papel de
+  parede; para a esquerda, mais sólido. No meio é o visual original.
 - **Cor:** *Automática* (segue as cores do papel de parede), roxo, azul, ciano,
   verde, amarelo, laranja, vermelho, rosa ou neutro.
 - **Apps:** tamanho dos ícones, 4 ou 5 colunas, a gaveta (*Biblioteca* ou
@@ -217,6 +276,10 @@ Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do pain
   no Android 11 ou anterior vira um esmaecer), *Cascata* (os widgets e apps
   sobem um depois do outro), *Círculo* (abre do meio da tela), *Subir*,
   *Esmaecer* ou *Nenhum*. Os pontinhos das páginas acompanham o dedo.
+  **Ao abrir um app**: *Mergulho* (a tela inicial cresce e desfoca, como se
+  você entrasse no ícone, enquanto o app abre a partir dele), *Do ícone*,
+  *Revelar* (o app se abre num retângulo a partir do ícone), *Suave* (o app
+  aparece crescendo um pouco) ou *Do sistema*.
 - **Voltar ao visual original** desfaz tudo.
 
 Os menus (configurações, menu do app etc.) são de **vidro fosco**: o papel de
@@ -299,6 +362,22 @@ ajustadas no modo de edição.
 No card, a música nova entra pelo lado do botão que você tocou, a barra de
 progresso anda suave (e desliza quando a música muda), o ▶ vira ⏸ se
 transformando, e a capa nova aparece aos poucos quando chega depois do nome.
+
+### Letra da música
+
+Em **Widgets → Letra da música** há um player com a **letra acompanhando a
+música**, nas cores da capa: a linha cantada fica em destaque e **se acende da
+esquerda para a direita**, as já cantadas apagam, a letra rola sozinha e, nas
+pausas, três pontinhos vão se enchendo até a próxima linha. **Toque numa
+linha** para pular a música até ela. Letras sem os tempos de cada linha rolam
+junto com a música.
+
+As letras vêm do [LRCLIB](https://lrclib.net), um banco de letras aberto. Por
+isso a busca **vem desligada**: o widget explica o que será enviado e só busca
+depois que você toca nele (ou liga **Configurações → Letras das músicas**).
+Só o nome da música, o do artista e a duração são enviados, e só enquanto há
+um widget de letra na tela inicial. Cada letra encontrada (ou não) fica
+guardada no celular, então uma música é buscada uma vez só.
 
 ## Volume estilo iPhone
 
@@ -434,6 +513,7 @@ sistema para manter os 120 Hz durante as animações.
 | Acesso a todos os arquivos (Android 13+) ou Armazenamento (8.1 a 12) | Usar o papel de parede do celular por trás do vidro. |
 | Acessibilidade (Glass Launcher: volume e ilha) | Barra de volume e ilha por cima dos outros apps, e bloquear o celular com dois toques. Na tela inicial a barra de volume funciona sem isso. |
 | Modificar configurações do sistema | Brilho e rotação automática na central de controle. |
+| Definir alarmes (concedida ao instalar) | Começar o timer do app Relógio pelo widget e pela central, sem abrir o Relógio. |
 | Acesso ao Não perturbe | O botão Não perturbe da central (com o acesso a notificações ele já funciona). |
 | `WRITE_SECURE_SETTINGS` (dada pelo computador, com adb) | Esconder o pop-up do Android enquanto a ilha mostra as notificações. |
 
@@ -453,11 +533,17 @@ mesma chave.
   imagem de referência): `./gradlew recordRoborazziDebug` → `app/screenshots/`.
   Inclui testes do layout da tela inicial, das cores do papel de parede, das
   categorias e da ordem das pastas da gaveta, das cores tiradas das capas, do
-  volume e dos fluxos do app (menu, adicionar widget,
+  volume, das letras (leitura do formato LRC, escolha da gravação certa e o
+  que fica guardado, com um LRCLIB de mentira) e dos fluxos do app (menu, adicionar widget,
   redimensionar e arrastar apps e widgets com um dedo simulado, pastas e busca
   da gaveta, teclas de volume).
 - Papel de parede padrão: `python3 tools/wallpaper/generate_wallpaper.py`
   (precisa de `numpy` e `Pillow`)
+- Fontes do relógio digital (Nunito, Playfair Display, Oswald, JetBrains Mono,
+  Orbitron e Big Shoulders Stencil): licença SIL Open Font License 1.1, com o
+  texto de cada uma em `app/src/main/assets/licenses/` (vai junto no APK).
+  Nunito, Oswald, JetBrains Mono e Big Shoulders foram reduzidas aos
+  caracteres usados; Playfair Display e Orbitron estão como vieram.
 - Assinatura: `keystore/glass-launcher.jks` (alias e senhas `glasslauncher`).
   A chave fica no repositório, que é privado, para que todo APK gerado pelo CI
   instale por cima do anterior. Se o repositório for tornado público, gere uma

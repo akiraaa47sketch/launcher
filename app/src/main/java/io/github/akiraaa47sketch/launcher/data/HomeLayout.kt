@@ -62,6 +62,9 @@ enum class WidgetKind(
     Note("Nota", "Um lembrete escrito por você", 180f, 140f, 60f, 340f),
     Spacer("Espaço vazio", "Abre espaço entre os widgets", 374.4f, 40f, 8f, 340f),
     Player("Player de música", "Grande, nas cores da capa do que está tocando", 374.4f, 206.7f, 170f, 320f),
+    Lyrics("Letra da música", "O que toca, com a letra acompanhando a música", 374.4f, 250f, 170f, 440f),
+    Timer("Timer", "Gire o anel para escolher os minutos e toque para começar", 160f, 170f, 120f, 300f),
+    Water("Água", "Um copo que enche a cada toque, até a meta do dia", 160f, 160f, 120f, 300f),
 }
 
 /** One widget in a row: one of the launcher's own, or another app's widget. */
@@ -80,6 +83,8 @@ sealed interface WidgetItem {
         override val weight: Float = kind.width,
         /** The text of a note. */
         val text: String = "",
+        /** How it looks, for the widgets that can be styled (the digital clock: a [ClockStyle]). */
+        val style: String = "",
     ) : WidgetItem {
         override fun withWeight(weight: Float) = copy(weight = weight)
     }
@@ -215,6 +220,10 @@ data class HomeLayout(
     }
 
     fun item(itemId: Long): WidgetItem? = rowOfItem(itemId)?.items?.firstOrNull { it.id == itemId }
+
+    fun hasWidget(kind: WidgetKind): Boolean = pages.any { page ->
+        page.blocks.any { block -> block is WidgetRow && block.items.any { (it as? WidgetItem.BuiltIn)?.kind == kind } }
+    }
 
     val hostedIds: List<Int>
         get() = pages.flatMap { page ->
@@ -404,6 +413,14 @@ data class HomeLayout(
         row.copy(
             items = row.items.map {
                 if (it.id == itemId && it is WidgetItem.BuiltIn) it.copy(text = text) else it
+            },
+        )
+    }
+
+    fun withStyle(itemId: Long, style: String): HomeLayout = mapRowOf(itemId) { row ->
+        row.copy(
+            items = row.items.map {
+                if (it.id == itemId && it is WidgetItem.BuiltIn) it.copy(style = style) else it
             },
         )
     }
@@ -828,6 +845,7 @@ data class HomeLayout(
                             is WidgetItem.BuiltIn -> JSONObject()
                                 .put("type", "builtin").put("id", item.id).put("kind", item.kind.name)
                                 .put("weight", item.weight.toDouble()).put("text", item.text)
+                                .apply { if (item.style.isNotEmpty()) put("style", item.style) }
                             is WidgetItem.Hosted -> JSONObject()
                                 .put("type", "hosted").put("id", item.id).put("appWidgetId", item.appWidgetId)
                                 .put("provider", item.provider).put("weight", item.weight.toDouble())
@@ -875,6 +893,7 @@ data class HomeLayout(
                                                 id(io.getLong("id")), kind,
                                                 io.optDouble("weight", kind.width.toDouble()).toFloat(),
                                                 io.optString("text", ""),
+                                                io.optString("style", ""),
                                             )
                                         }.getOrNull()
                                         "hosted" -> WidgetItem.Hosted(
