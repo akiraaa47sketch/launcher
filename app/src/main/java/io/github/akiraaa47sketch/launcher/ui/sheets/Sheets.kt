@@ -65,6 +65,7 @@ import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.home.AppIconImage
+import io.github.akiraaa47sketch.launcher.ui.home.LocalFolders
 import io.github.akiraaa47sketch.launcher.ui.home.GlassTile
 import io.github.akiraaa47sketch.launcher.ui.home.pressable
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
@@ -229,8 +230,10 @@ fun AppSheetHeader(app: AppInfo, label: String) {
         Column {
             BasicText(label, style = textStyle(17.dp.textSize(), theme.textPrimary, FontWeight.Medium))
             Spacer(Modifier.height(2.dp))
+            val folder = LocalFolders.current[app.key]
             BasicText(
-                app.packageName, style = textStyle(12.dp.textSize(), theme.textMuted),
+                if (folder != null) "Pasta com ${folder.apps.size} apps" else app.packageName,
+                style = textStyle(12.dp.textSize(), theme.textMuted),
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

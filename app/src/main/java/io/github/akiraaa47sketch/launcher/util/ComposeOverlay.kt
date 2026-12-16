@@ -3,6 +3,7 @@ package io.github.akiraaa47sketch.launcher.util
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.Choreographer
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -34,11 +35,13 @@ import kotlinx.coroutines.launch
  *
  * @param onOutside called for a touch outside the window, when the window asks for
  *   them (FLAG_WATCH_OUTSIDE_TOUCH).
+ * @param onBack called for the back key, while the window takes the keys (focusable).
  */
 internal class ComposeOverlay(
     context: Context,
     val params: WindowManager.LayoutParams,
     onOutside: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) : SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
@@ -52,7 +55,7 @@ internal class ComposeOverlay(
     private val recomposer = Recomposer(scope.coroutineContext)
 
     /** The view of the window. */
-    val view: View = if (onOutside == null) compose else OutsideTouches(context, onOutside).apply { addView(compose) }
+    val view: View = if (onOutside == null && onBack == null) compose else Frame(context, onOutside, onBack).apply { addView(compose) }
 
     var added = false
         private set
@@ -89,14 +92,27 @@ internal class ComposeOverlay(
     }
 }
 
-/** A frame that tells when a touch lands outside its window. */
+/** A frame that tells when a touch lands outside its window, and when back is pressed. */
 @SuppressLint("ViewConstructor")
-private class OutsideTouches(context: Context, private val onOutside: () -> Unit) : FrameLayout(context) {
+private class Frame(
+    context: Context,
+    private val onOutside: (() -> Unit)?,
+    private val onBack: (() -> Unit)?,
+) : FrameLayout(context) {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-            onOutside()
+            onOutside?.invoke()
             return true
         }
         return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val back = onBack
+        if (back != null && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) back()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 }

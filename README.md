@@ -104,6 +104,29 @@ pouco, o que está no caminho abre espaço e você vê onde ele vai ficar.
 - **Remover** e **Desinstalar** aparecem no alto enquanto você arrasta: é só
   soltar em cima. O botão Início cancela e devolve tudo ao lugar.
 
+## Pastas na tela inicial
+
+Arraste um app e **pare em cima de outro** por um instante: o outro ganha um
+fundo de vidro e, ao soltar, os dois viram uma **pasta** (com um nome como
+*Social* ou *Jogos* tirado do tipo dos apps). Solte mais apps em cima da pasta
+para colocá-los dentro; dá para fazer pastas no dock também.
+
+- **Toque** na pasta para abri-la: ela cresce a partir do ícone. O **nome** no
+  alto se edita ali mesmo. Toque fora para fechar.
+- Dentro dela, **segure um app** para arrastá-lo para fora, ou use **Tirar da
+  pasta**. Com um app só, a pasta vira aquele app.
+- **Segure a pasta** para **Renomear pasta**, **Desfazer pasta** (os apps
+  voltam para a tela) ou **Remover daqui** (os apps continuam na gaveta).
+
+## Marcas de notificação
+
+Os apps com notificações ganham uma **bolinha vermelha** no canto do ícone (a
+pasta soma as dos seus apps). Em **Aparência → Marcas de notificação nos
+ícones** dá para trocar por **Número** (quantas notificações; 99+ quando passa
+disso) ou desligar. Elas usam o mesmo **acesso às notificações** do card de
+música e respeitam os apps em que você desligou as marcas nas configurações do
+Android.
+
 ## Personalizar a tela inicial
 
 Segure um widget (ou segure o fundo → **Editar tela inicial**). No modo de
@@ -137,8 +160,13 @@ Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do pain
   verde, amarelo, laranja, vermelho, rosa ou neutro.
 - **Apps:** tamanho dos ícones, 4 ou 5 colunas, a gaveta (*Biblioteca* ou
   *Grade*), nomes dos apps e dock.
+- **Ícones temáticos:** os ícones numa cor só, a cor do launcher (a escolhida em
+  **Cor**), como os ícones temáticos do Android. Os apps que têm um ícone de uma
+  cor só (a maioria dos do Google e muitos outros) usam o deles; **Também nos
+  outros apps** pinta os demais com o desenho do próprio ícone.
 - **Animações:** como as páginas passam (*Deslizar*, *Profundidade* ou
-  *Cartas*) e o zoom da tela inicial quando você volta de um app.
+  *Cartas*) e o zoom da tela inicial quando você volta de um app. Os pontinhos
+  das páginas acompanham o dedo.
 - **Voltar ao visual original** desfaz tudo.
 
 ## Papel de parede
@@ -171,6 +199,10 @@ bloqueada ("configuração restrita") até você liberar. Toque no card de músi
 Depois é só dar play no Spotify. Os botões ▶ ⏭ ⏮ do card funcionam mesmo sem
 o acesso.
 
+No card, a música nova entra pelo lado do botão que você tocou, a barra de
+progresso anda suave (e desliza quando a música muda), o ▶ vira ⏸ se
+transformando, e a capa nova aparece aos poucos quando chega depois do nome.
+
 ## Volume estilo iPhone
 
 Na tela inicial, os botões de volume mostram uma **barra de vidro** no lado da
@@ -179,6 +211,13 @@ o volume, estica um pouco quando você passa do máximo ou do mínimo, e dá par
 **arrastar o dedo nela** para ajustar. Ela some sozinha. Em **Configurações →
 Volume** você escolhe o lado (esquerda ou direita) ou desliga para voltar à
 barra do sistema.
+
+O botão **•••** embaixo da barra abre os **outros volumes**: **toque**,
+**notificações**, **alarme** e **chamadas**, cada um com sua barrinha para
+arrastar. Toque fora para fechar. (Com o *Não perturbe* ligado, o Android pode
+não deixar mudar o toque e as notificações.)
+
+**Segurar o botão** de volume muda o volume continuamente, como no sistema.
 
 **Em todos os apps:** para a barra aparecer por cima de qualquer app, o
 Android pede um serviço de acessibilidade, que só vê os botões de volume e
@@ -210,17 +249,34 @@ transforma com uma animação de mola:
   **GPS** (Google Maps, Waze) com a próxima curva.
 - **Avisos rápidos:** ao ligar o carregador (**Carregando 76%**), ao mudar para
   silencioso ou vibrar e ao conectar fones Bluetooth ou com fio.
+- **Notificações:** uma mensagem que chega desce da câmera com a foto, o nome e
+  o começo do texto. **Toque** para abrir e ler tudo, com os botões dela (como
+  *Marcar como lida*), **Responder** (escreva a resposta ali mesmo, sem sair do
+  app em que você está) e **Limpar**. Puxe para cima para dispensar; ela
+  continua na barra de notificações.
 
-**Segure** ou **puxe para baixo** a ilha para abrir a versão grande (na música:
-capa, barra de progresso, ⏮ ⏯ ⏭ e escolher onde tocar). **Toque** para ir ao
-app, **puxe para cima** ou toque fora para fechar. Ela some com a tela apagada e
-com o celular deitado (vídeos e jogos).
+**Toque** na ilha para abrir a versão grande (na música: capa, barra de
+progresso, ⏮ ⏯ ⏭ e escolher onde tocar); dentro dela, toque na capa ou no nome
+para ir ao app. **Puxe para cima** ou toque fora para fechar. Ela some com a
+tela apagada e com o celular deitado (vídeos e jogos). A janela da ilha tem
+sempre a mesma largura, então ela abre e fecha sem pular para os lados.
+
+**Configurações → Ilha** tem uma página só dela:
+
+- ligar ou desligar a ilha; o que o **toque** faz (*Abre a ilha* ou *Abre o
+  app*);
+- o que ela mostra: música; chamadas, timers e GPS; carregador; modo
+  silencioso; fones;
+- **notificações**: ligar ou desligar, por quanto tempo ficam (2 a 15
+  segundos) e se mostram o conteúdo com o celular bloqueado (desligado: só
+  "Nova notificação");
+- aparência: a cor das barrinhas da música (*da capa*, *do tema* ou
+  *branco*), um **contorno colorido** em volta da ilha e **vibrar ao abrir**.
 
 Ela usa o mesmo acesso de acessibilidade do volume (passos acima, em
-**Configurações → Ilha → Ligar a ilha**). Música, chamadas e timers vêm das
-notificações, então precisam também do **acesso a notificações** (o mesmo do
-card de música). Em **Configurações → Ilha** dá para desligar a ilha inteira ou
-só a música, só as chamadas/timers/GPS ou só os avisos.
+**Configurações → Ilha → Ligar a ilha**). Música, chamadas, timers e
+notificações vêm das notificações, então precisam também do **acesso a
+notificações** (o mesmo do card de música).
 
 Ela se encaixa no furo da câmera quando ele fica no meio, em cima; em celulares
 com a câmera no canto (ou sem furo), a ilha fica no meio da barra de status.

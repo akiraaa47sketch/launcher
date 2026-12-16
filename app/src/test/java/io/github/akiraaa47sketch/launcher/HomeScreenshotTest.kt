@@ -14,6 +14,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -64,6 +71,18 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.akiraaa47sketch.launcher.data.AppDrop
+import io.github.akiraaa47sketch.launcher.data.BadgeStyle
+import io.github.akiraaa47sketch.launcher.data.IconTheme
+import io.github.akiraaa47sketch.launcher.data.IslandTap
+import io.github.akiraaa47sketch.launcher.ui.IslandSettingsContent
+import io.github.akiraaa47sketch.launcher.data.VolumeLevels
+import io.github.akiraaa47sketch.launcher.data.VolumeStream
+import io.github.akiraaa47sketch.launcher.ui.home.Badges
+import io.github.akiraaa47sketch.launcher.ui.home.FolderPopup
+import io.github.akiraaa47sketch.launcher.ui.home.LocalBadges
+import io.github.akiraaa47sketch.launcher.ui.home.LocalFolders
+import io.github.akiraaa47sketch.launcher.ui.home.OpenFolder
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
 import io.github.akiraaa47sketch.launcher.data.AppCategories
 import io.github.akiraaa47sketch.launcher.data.AppInfo
@@ -107,6 +126,7 @@ import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSheet
 import io.github.akiraaa47sketch.launcher.ui.sheets.SheetRow
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -646,8 +666,8 @@ class HomeScreenshotTest {
         // a little up, still over its own place: the pages shrink
         compose.runOnIdle { controller.move(spotify.center - Offset(0f, 10f)) }
         compose.waitForIdle()
-        // then over Galeria, where it is now
-        val gallery = tile("Galeria").center
+        // then over the right part of Galeria: it goes after it (over its middle it would go into it)
+        val gallery = tile("Galeria").let { it.center + Offset(it.width * 0.42f, 0f) }
         compose.runOnIdle { controller.move(gallery) }
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/dragging.png")
@@ -748,11 +768,149 @@ class HomeScreenshotTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0f, 0f..1f)))
     }
 
+    /** The "•••" under the bar opens the other volumes: ring, notifications, alarm, calls. */
+    @Test
+    fun volumePanel() {
+        val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)
+        val levels = object : VolumeLevels {
+            val values = mutableMapOf(
+                VolumeStream.Ring to 0.6f,
+                VolumeStream.Notification to 0.45f,
+                VolumeStream.Alarm to 0.8f,
+                VolumeStream.Call to 0.5f,
+            )
+            override fun level(stream: VolumeStream) = values[stream] ?: 0f
+            override fun set(stream: VolumeStream, fraction: Float): Float {
+                values[stream] = fraction
+                return fraction
+            }
+        }
+        render {
+            Home(it)
+            VolumeHud(
+                events = events,
+                initialLevel = { 0.5f },
+                onSet = { v -> v },
+                left = true,
+                modifier = Modifier.fillMaxSize(),
+                levels = levels,
+            )
+        }
+        compose.mainClock.autoAdvance = false
+        events.tryEmit(VolumeEvent(0.62f))
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/volume_more.png")
+        // the bar is where it was, with the "•••" under it
+        val bar = compose.onNodeWithContentDescription("Volume").fetchSemanticsNode().boundsInRoot
+        val density = compose.density.density
+        assertEquals(11f, bar.left / density, 1.5f)
+        assertEquals(46f, bar.width / density, 1.5f)
+        val more = compose.onNodeWithContentDescription("Outros volumes")
+        assertTrue(more.fetchSemanticsNode().boundsInRoot.top > bar.bottom)
+        more.performClick()
+        // (with the clock stopped, the tap's change of state is passed on by hand)
+        compose.runOnUiThread { Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onRoot().captureRoboImage("screenshots/volume_panel.png")
+        for (stream in listOf(VolumeStream.Ring, VolumeStream.Notification, VolumeStream.Alarm, VolumeStream.Call)) {
+            compose.onNodeWithContentDescription(stream.title)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(levels.level(stream), 0f..1f)))
+        }
+        // the alarm set lower
+        compose.onNodeWithContentDescription(VolumeStream.Alarm.title).performSemanticsAction(SemanticsActions.SetProgress) { it(0.3f) }
+        assertEquals(0.3f, levels.level(VolumeStream.Alarm), 0.001f)
+        // the "×" closes it
+        compose.onNodeWithContentDescription("Fechar os outros volumes").performClick()
+        compose.runOnUiThread { Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithContentDescription(VolumeStream.Alarm.title).assertDoesNotExist()
+    }
+
+    /** Câmera and Galeria in a folder named "Fotos", and marks of notifications on WhatsApp, Discord and the folder. */
+    private val folderLayout: HomeLayout by lazy {
+        val camera = favorites[4].key
+        val gallery = favorites[5].key
+        layout.withAppInto(gallery, Slot.Grid(0, layout.pages[0].blocks.last().id, 5, true), AppDrop.Into(Slot.Grid(0, layout.pages[0].blocks.last().id, 4, true)), "Fotos")!!.layout
+            .also { assertTrue(it.folders.values.single().apps == listOf(camera, gallery)) }
+    }
+
+    private val notifications = mapOf("com.whatsapp" to 3, "com.discord" to 12, "com.android.gallery" to 1, "com.google.android.apps.messaging" to 120)
+
+    @Composable
+    private fun WithMarks(style: BadgeStyle, layout: HomeLayout, content: @Composable () -> Unit) {
+        CompositionLocalProvider(
+            LocalFolders provides layout.folders,
+            LocalBadges provides Badges(notifications, style),
+            content = content,
+        )
+    }
+
+    @Test
+    fun foldersAndDots() {
+        render { WithMarks(BadgeStyle.Dot, folderLayout) { Home(it, model = model(folderLayout)) } }
+        compose.onRoot().captureRoboImage("screenshots/folder_dots.png")
+        compose.onNodeWithText("Fotos").assertExists()
+        compose.onNodeWithText("Câmera").assertDoesNotExist()
+        compose.onAllNodesWithContentDescription("3 notificações").assertCountEquals(1)
+    }
+
+    @Test
+    fun countsOnTheIcons() {
+        render { WithMarks(BadgeStyle.Count, folderLayout) { Home(it, model = model(folderLayout)) } }
+        compose.onRoot().captureRoboImage("screenshots/badge_counts.png")
+        compose.onNodeWithText("12").assertExists()
+        compose.onNodeWithText("99+").assertExists()
+    }
+
+    @Test
+    fun anOpenFolder() {
+        val key = folderLayout.folders.keys.single()
+        var renamed: String? = null
+        render { settings ->
+            WithMarks(BadgeStyle.Dot, folderLayout) {
+                Home(settings, model = model(folderLayout))
+                FolderPopup(
+                    open = OpenFolder(key),
+                    model = model(folderLayout),
+                    settings = settings,
+                    topInset = 46.dp,
+                    bottomInset = 24.dp,
+                    onClose = {},
+                    onApp = { _, _ -> },
+                    onAppMenu = { _, _ -> },
+                    onRename = { _, name -> renamed = name },
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/folder_open.png")
+        compose.onNodeWithText("Câmera").assertExists()
+        compose.onNodeWithText("Galeria").assertExists()
+        // its name can be changed right there
+        compose.onNode(hasSetTextAction()).performTextReplacement("Câmera e fotos")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        assertEquals("Câmera e fotos", renamed)
+    }
+
+    @Test
+    fun themedIcons() {
+        val settings = LauncherSettings(colorMode = ColorMode.Cyan, themedIcons = true)
+        val color = ThemeColors(settings.colorMode.shift(WallpaperTone.analyze(originalWallpaper()))).themedIcon.toArgb()
+        FakeIcons.theme = IconTheme(on = true, all = true, color = color)
+        try {
+            render(settings) { Home(it) }
+            compose.onRoot().captureRoboImage("screenshots/themed_icons.png")
+        } finally {
+            FakeIcons.theme = IconTheme()
+        }
+    }
+
     /** The island and volume parts of the settings, and how to turn them on over the other apps. */
     @Test
     fun volumeSettings() {
         val settings = LauncherSettings()
         var guide by mutableStateOf(false)
+        var islandPage = false
         render(settings) {
             Home(it)
             GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
@@ -764,16 +922,16 @@ class HomeScreenshotTest {
                         musicAccess = true, onLocation = {}, onCity = {}, onMusic = {}, onCalendar = {},
                         hasCalendar = true, onDefaultHome = {}, onUpdate = {},
                         onVolumeEverywhere = { guide = true },
+                        onIsland = { islandPage = true },
                     )
                 }
             }
         }
-        // the island: on, with its parts, and the way to turn on the access
+        // the island: a row that opens its own page
         compose.onNodeWithText("Ilha estilo iPhone").performScrollTo()
-        compose.onNodeWithText("Em volta da câmera: falta ligar o acesso abaixo").assertExists()
-        compose.onNodeWithText("Chamadas, timers e GPS").assertExists()
-        compose.onNodeWithText("Carregador e modos").performScrollTo()
-        compose.onRoot().captureRoboImage("screenshots/island_settings.png")
+        compose.onNodeWithText("Falta ligar o acesso: toque para ver").assertExists()
+        compose.onNodeWithText("Ilha estilo iPhone").performClick()
+        assertTrue(islandPage)
         compose.onNodeWithText("Volume estilo iPhone").assertExists()
         compose.onNodeWithText("Esquerda").assertExists()
         compose.onNodeWithText("Em todos os apps").performScrollTo()
@@ -783,5 +941,27 @@ class HomeScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/volume_guide.png")
         compose.onNodeWithText("1. Ligar \"Glass Launcher: volume e ilha\"").assertExists()
         compose.onNodeWithText("2. Se aparecer \"configuração restrita\"").assertExists()
+    }
+
+    /** The island's own page of settings, from the top to the bottom. */
+    @Test
+    fun islandSettings() {
+        val settings = LauncherSettings()
+        render(settings) {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                IslandSettingsContent(
+                    settings = settings, update = {}, serviceOn = false, notificationAccess = true,
+                    onService = {}, onAccess = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Ligada, mas falta o acesso abaixo").assertExists()
+        compose.onNodeWithText(IslandTap.Expand.title).assertExists()
+        compose.onRoot().captureRoboImage("screenshots/island_settings.png")
+        compose.onNodeWithText("Fones de ouvido").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/island_settings_2.png")
+        compose.onNodeWithText("Voltar ao padrão").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/island_settings_3.png")
     }
 }

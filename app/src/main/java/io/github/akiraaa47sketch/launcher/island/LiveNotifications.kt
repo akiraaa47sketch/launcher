@@ -1,16 +1,22 @@
 package io.github.akiraaa47sketch.launcher.island
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.LruCache
 import androidx.annotation.MainThread
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.ImageBitmap
@@ -19,13 +25,16 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * The notifications that last and that the island shows: calls, directions, timers and
- * stopwatches. Fed by the notification listener (the access the music card already asks
- * for); everything else is left alone.
+ * What the island and the icons learn from the notifications, fed by the notification
+ * listener (the access the music card already asks for):
+ * - the ones that last (calls, directions, timers, stopwatches), shown while they last;
+ * - the ones that come and go (messages, e-mails…), told once when they come;
+ * - which apps have notifications, for the marks on their icons.
  */
 object LiveNotifications {
 
@@ -38,40 +47,173 @@ object LiveNotifications {
     /** Whether the notification listener is connected (the user gave the access). */
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
+    private val _notice = MutableStateFlow<Notice?>(null)
+
+    /** The last notification worth telling (null once it has gone). */
+    val notice: StateFlow<Notice?> = _notice.asStateFlow()
+    private var serial = 0L
+
+    /** What each notification said when it was last seen: the same again isn't news. */
+    private val told = HashMap<String, String>()
+
+    /** When the user answered a notification from the island: its update isn't news. */
+    private val answered = HashMap<String, Long>()
+
+    private class Badge(val pkg: String, val count: Int, val summary: Boolean)
+    private val badgeByKey = HashMap<String, Badge>()
+    private val _badges = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** The apps with notifications, and how many (for the marks on their icons). */
+    val badges: StateFlow<Map<String, Int>> = _badges.asStateFlow()
+
+    private var listener: WeakReference<NotificationListenerService>? = null
+
     /** Every notification at once, when the listener connects. */
     @MainThread
-    fun reset(context: Context, all: List<StatusBarNotification>) {
+    fun reset(context: Context, all: List<StatusBarNotification>, ranking: NotificationListenerService.RankingMap? = null) {
         _connected.value = true
+        if (context is NotificationListenerService) listener = WeakReference(context)
         byKey.clear()
-        for (sbn in all) read(context, sbn)?.let { byKey[sbn.key] = it }
+        told.clear()
+        badgeByKey.clear()
+        for (sbn in all) {
+            val note = read(context, sbn)
+            if (note != null) byKey[sbn.key] = note else readNotice(context, sbn)?.let { told[sbn.key] = said(it) }
+            badge(context, sbn, ranking)
+        }
         publish()
+        publishBadges()
     }
 
     @MainThread
-    fun posted(context: Context, sbn: StatusBarNotification) {
+    fun posted(context: Context, sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap? = null) {
         val note = read(context, sbn)
-        when {
-            note != null -> byKey[sbn.key] = note
-            byKey.remove(sbn.key) == null -> return
+        val changed = if (note != null) {
+            byKey[sbn.key] = note
+            true
+        } else {
+            byKey.remove(sbn.key) != null
         }
-        publish()
+        if (changed) publish()
+        if (badge(context, sbn, ranking)) publishBadges()
+        if (note == null) tell(context, sbn, ranking)
     }
 
     @MainThread
     fun removed(key: String) {
         if (byKey.remove(key) != null) publish()
+        if (badgeByKey.remove(key) != null) publishBadges()
+        told.remove(key)
+        answered.remove(key)
+        if (_notice.value?.key == key) _notice.value = null
     }
 
     /** The listener disconnected: the notifications aren't known any more. */
     @MainThread
     fun clear() {
         _connected.value = false
+        listener = null
         byKey.clear()
+        told.clear()
+        answered.clear()
+        badgeByKey.clear()
+        _notice.value = null
         publish()
+        publishBadges()
     }
 
     private fun publish() {
         _notes.value = byKey.values.toList()
+    }
+
+    private fun publishBadges() {
+        val counts = HashMap<String, Int>()
+        val summaries = HashSet<String>()
+        for (b in badgeByKey.values) {
+            if (b.summary) summaries += b.pkg else counts[b.pkg] = (counts[b.pkg] ?: 0) + b.count
+        }
+        // an app that only left the summary of its group still has something
+        for (pkg in summaries) if (pkg !in counts) counts[pkg] = 1
+        if (counts != _badges.value) _badges.value = counts
+    }
+
+    /** Takes in what [sbn] adds to the mark of its app; true if that changed. */
+    private fun badge(context: Context, sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap?): Boolean {
+        val n = sbn.notification
+        val shown = n != null && sbn.packageName != context.packageName &&
+            n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) == 0 &&
+            n.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) != true &&
+            canShowBadge(sbn.key, ranking)
+        val badge = if (shown) {
+            Badge(sbn.packageName, n!!.number.takeIf { it > 0 } ?: 1, n.flags and Notification.FLAG_GROUP_SUMMARY != 0)
+        } else {
+            null
+        }
+        val before = badgeByKey[sbn.key]
+        if (badge == null) return badgeByKey.remove(sbn.key) != null
+        badgeByKey[sbn.key] = badge
+        return before == null || before.count != badge.count || before.summary != badge.summary || before.pkg != badge.pkg
+    }
+
+    private fun canShowBadge(key: String, ranking: NotificationListenerService.RankingMap?): Boolean {
+        val r = NotificationListenerService.Ranking()
+        if (ranking == null || !ranking.getRanking(key, r)) return true
+        return r.canShowBadge()
+    }
+
+    /** Tells a notification that comes (a message…), unless it is old news or quiet. */
+    private fun tell(context: Context, sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap?) {
+        val n = sbn.notification ?: return
+        val notice = readNotice(context, sbn)
+        if (notice == null) {
+            told.remove(sbn.key)
+            return
+        }
+        val said = said(notice)
+        val before = told.put(sbn.key, said)
+        // the same again, or an update that asks to be quiet
+        if (before == said) return
+        if (before != null && n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) return
+        // the user's own answer, added to the chat
+        if (lastMessageIsMine(n.extras ?: Bundle.EMPTY)) return
+        val answeredAt = answered[sbn.key]
+        if (answeredAt != null && SystemClock.elapsedRealtime() - answeredAt < ANSWERED_QUIET_MS) return
+        if (!alerts(sbn.key, ranking)) return
+        _notice.value = notice.copy(serial = ++serial)
+    }
+
+    private fun said(notice: Notice) = notice.title + "\n" + notice.text
+
+    /** Whether the phone would make itself heard for it (not silent, not held back by Do Not Disturb). */
+    private fun alerts(key: String, ranking: NotificationListenerService.RankingMap?): Boolean {
+        val r = NotificationListenerService.Ranking()
+        if (ranking == null || !ranking.getRanking(key, r)) return true
+        if (!r.matchesInterruptionFilter()) return false
+        if (Build.VERSION.SDK_INT >= 28 && r.isSuspended) return false
+        return r.importance >= NotificationManager.IMPORTANCE_DEFAULT
+    }
+
+    /** Clears a notification (as a swipe in the notifications would). */
+    fun cancel(key: String) {
+        listener?.get()?.let { runCatching { it.cancelNotification(key) } }
+    }
+
+    /**
+     * Sends [text] as the answer of [action] (a Reply button), as the notifications would.
+     * @return whether it went.
+     */
+    fun reply(context: Context, notice: Notice, action: LiveAction, text: String): Boolean {
+        val intent = action.intent ?: return false
+        val inputs = action.inputs.toTypedArray()
+        if (inputs.isEmpty()) return false
+        val results = Bundle()
+        for (input in inputs) results.putCharSequence(input.resultKey, text)
+        val fill = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        RemoteInput.addResultsToIntent(inputs, fill, results)
+        if (Build.VERSION.SDK_INT >= 28) RemoteInput.setResultsSource(fill, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        val sent = runCatching { intent.send(context, 0, fill) }.isSuccess
+        if (sent) answered[notice.key] = SystemClock.elapsedRealtime()
+        return sent
     }
 
     fun read(context: Context, sbn: StatusBarNotification): LiveNote? =
@@ -139,6 +281,110 @@ object LiveNotifications {
     }
 
     /**
+     * A notification that comes and goes (a message, an e-mail, a reminder), as the island
+     * tells it; null for the ones that last, quiet ones (progress, services) and music.
+     */
+    fun readNotice(context: Context, sbn: StatusBarNotification): Notice? {
+        val n = sbn.notification ?: return null
+        val pkg = sbn.packageName
+        if (pkg == context.packageName) return null
+        val lasting = Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE
+        if (n.flags and lasting != 0) return null
+        val extras = n.extras ?: Bundle.EMPTY
+        if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return null
+        if (n.category in QUIET) return null
+        if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return null
+        if (extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)) return null
+
+        val messages = messages(extras)
+        val conversation = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        val title = (conversation ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG) ?: extras.getCharSequence(Notification.EXTRA_TITLE))
+            ?.toString()?.trim().orEmpty()
+        val text = if (messages.isNotEmpty()) {
+            // in a group, who said what
+            messages.takeLast(MESSAGES).joinToString("\n") { (who, what) ->
+                if (conversation != null && !who.isNullOrBlank()) "$who: $what" else what
+            }
+        } else {
+            (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))
+                ?.toString()?.trim().orEmpty()
+        }
+        if (title.isEmpty() && text.isEmpty()) return null
+        val (app, icon) = appOf(context, pkg)
+        val picture = (n.getLargeIcon() ?: lastSenderIcon(extras))?.let { load(context, it, PICTURE_PX) }
+        val actions = n.actions.orEmpty().mapNotNull { a ->
+            val label = a.title?.toString()?.trim().orEmpty()
+            if (label.isEmpty() || a.actionIntent == null) return@mapNotNull null
+            val all = a.remoteInputs.orEmpty()
+            val typed = all.filter { it.allowFreeFormInput }
+            // only choices to pick from: that stays in the notification
+            if (all.isNotEmpty() && typed.isEmpty()) return@mapNotNull null
+            LiveAction(label, ActionTone.Plain, a.actionIntent, typed)
+        }.sortedByDescending { it.replies }.let(::distinct).take(2)
+        return Notice(
+            key = sbn.key,
+            packageName = pkg,
+            app = app,
+            title = title.ifEmpty { app },
+            text = text,
+            picture = picture,
+            icon = icon,
+            actions = actions,
+            open = n.contentIntent,
+            clearable = sbn.isClearable,
+            autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
+            postedAt = sbn.postTime,
+        )
+    }
+
+    /** The messages of a chat (MessagingStyle): who (null: the user) and what. */
+    private fun messages(extras: Bundle): List<Pair<String?, String>> = messageBundles(extras).mapNotNull { b ->
+        val text = b.getCharSequence("text")?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val who = b.getCharSequence("sender")?.toString() ?: senderName(b)
+        who to text
+    }
+
+    private fun lastMessageIsMine(extras: Bundle): Boolean {
+        val last = messageBundles(extras).lastOrNull() ?: return false
+        return last.getCharSequence("sender") == null && (Build.VERSION.SDK_INT < 28 || senderPerson(last) == null)
+    }
+
+    private fun lastSenderIcon(extras: Bundle): Icon? =
+        if (Build.VERSION.SDK_INT >= 28) messageBundles(extras).lastOrNull()?.let { senderPerson(it)?.icon } else null
+
+    private fun senderName(message: Bundle): String? =
+        if (Build.VERSION.SDK_INT >= 28) senderPerson(message)?.name?.toString() else null
+
+    @Suppress("DEPRECATION")
+    private fun messageBundles(extras: Bundle): List<Bundle> = runCatching {
+        val raw: Array<out Parcelable>? = if (Build.VERSION.SDK_INT >= 33) {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)
+        } else {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        }
+        raw.orEmpty().filterIsInstance<Bundle>()
+    }.getOrDefault(emptyList())
+
+    /** Who sent a message, as a person (Android 9 and later). */
+    @RequiresApi(28)
+    @Suppress("DEPRECATION")
+    private fun senderPerson(message: Bundle): Person? = runCatching {
+        if (Build.VERSION.SDK_INT >= 33) message.getParcelable("sender_person", Person::class.java) else message.getParcelable("sender_person")
+    }.getOrNull()
+
+    private val apps = LruCache<String, Pair<String, ImageBitmap?>>(32)
+
+    /** The name and the icon (in colour) of an app. */
+    private fun appOf(context: Context, pkg: String): Pair<String, ImageBitmap?> {
+        apps.get(pkg)?.let { return it }
+        val pm = context.packageManager
+        val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+        val label = info?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
+        val icon = info?.let { runCatching { small(pm.getApplicationIcon(it), APP_ICON_PX).asImageBitmap() }.getOrNull() }
+        return (label to icon).also { apps.put(pkg, it) }
+    }
+
+    /**
      * One button per thing it does: a call's buttons also come in its list of buttons
      * (in the phone's language), and some apps repeat a button.
      */
@@ -175,6 +421,27 @@ object LiveNotifications {
 
     private const val PICTURE_PX = 120
     private const val ICON_PX = 72
+    private const val APP_ICON_PX = 96
+
+    /** The last messages of a chat that the island shows. */
+    private const val MESSAGES = 4
+
+    /** After an answer from the island, the chat's update (with the answer) isn't news for this long. */
+    private const val ANSWERED_QUIET_MS = 15_000L
+
+    /** Notifications that aren't news: calls, music, progress, services, directions… */
+    private val QUIET = setOf(
+        Notification.CATEGORY_CALL,
+        Notification.CATEGORY_TRANSPORT,
+        Notification.CATEGORY_PROGRESS,
+        Notification.CATEGORY_SERVICE,
+        Notification.CATEGORY_SYSTEM,
+        Notification.CATEGORY_STATUS,
+        Notification.CATEGORY_ALARM,
+        "navigation",
+        "stopwatch",
+        "location_sharing",
+    )
 
     // Notification.CallStyle.CALL_TYPE_* and the categories added in Android 12
     private const val CALL_TYPE_INCOMING = 1

@@ -15,8 +15,26 @@ import kotlin.math.roundToInt
  */
 data class VolumeEvent(val level: Float, val pastEnd: Int = 0)
 
-/** The media volume, which the volume keys change while no call is going on. */
-class VolumeControl(context: Context) {
+/** The volumes of the phone the panel of the bar shows; the keys change [Media]. */
+enum class VolumeStream(val title: String, val stream: Int) {
+    Media("Mídia", AudioManager.STREAM_MUSIC),
+    Ring("Toque", AudioManager.STREAM_RING),
+    Notification("Notificações", AudioManager.STREAM_NOTIFICATION),
+    Alarm("Alarme", AudioManager.STREAM_ALARM),
+    Call("Chamadas", AudioManager.STREAM_VOICE_CALL),
+}
+
+/** The volumes the panel of the bar changes. */
+interface VolumeLevels {
+    /** The volume, 0..1. */
+    fun level(stream: VolumeStream): Float
+
+    /** Sets the volume to [fraction] (0..1); returns the level it got to (the phone may say no). */
+    fun set(stream: VolumeStream, fraction: Float): Float
+}
+
+/** The media volume, which the volume keys change while no call is going on, and the others of the panel. */
+class VolumeControl(context: Context) : VolumeLevels {
 
     private val audio: AudioManager? = context.getSystemService(AudioManager::class.java)
     private val sessions: MediaSessionManager? = context.getSystemService(MediaSessionManager::class.java)
@@ -44,18 +62,20 @@ class VolumeControl(context: Context) {
         false
     }
 
-    private fun bounds(audio: AudioManager): IntRange {
-        val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(STREAM) else 0
-        return min..audio.getStreamMaxVolume(STREAM)
+    private fun bounds(audio: AudioManager, stream: Int = STREAM): IntRange {
+        val min = if (Build.VERSION.SDK_INT >= 28) runCatching { audio.getStreamMinVolume(stream) }.getOrDefault(0) else 0
+        return min..audio.getStreamMaxVolume(stream)
     }
 
-    /** The volume, 0..1. */
-    fun level(): Float {
+    /** The media volume, 0..1. */
+    fun level(): Float = level(VolumeStream.Media)
+
+    override fun level(stream: VolumeStream): Float {
         val audio = audio ?: return 0f
-        val range = bounds(audio)
+        val range = bounds(audio, stream.stream)
         val span = range.last - range.first
         if (span <= 0) return 0f
-        return ((audio.getStreamVolume(STREAM) - range.first).toFloat() / span).coerceIn(0f, 1f)
+        return ((audio.getStreamVolume(stream.stream) - range.first).toFloat() / span).coerceIn(0f, 1f)
     }
 
     /** One press of a volume key. */
@@ -75,13 +95,19 @@ class VolumeControl(context: Context) {
         return VolumeEvent(level())
     }
 
-    /** Sets the volume to [fraction] (0..1) of the bar; returns the level it got to. */
-    fun set(fraction: Float): Float {
+    /** Sets the media volume to [fraction] (0..1) of the bar; returns the level it got to. */
+    fun set(fraction: Float): Float = set(VolumeStream.Media, fraction)
+
+    /**
+     * Silencing the ringer or bringing it back can be refused (in Do Not Disturb,
+     * without the access to it): the level stays where it was.
+     */
+    override fun set(stream: VolumeStream, fraction: Float): Float {
         val audio = audio ?: return 0f
-        val range = bounds(audio)
+        val range = bounds(audio, stream.stream)
         val target = range.first + (fraction.coerceIn(0f, 1f) * (range.last - range.first)).roundToInt()
-        if (target != audio.getStreamVolume(STREAM)) runCatching { audio.setStreamVolume(STREAM, target, 0) }
-        return level()
+        if (target != audio.getStreamVolume(stream.stream)) runCatching { audio.setStreamVolume(stream.stream, target, 0) }
+        return level(stream)
     }
 
     private companion object {

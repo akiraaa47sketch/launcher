@@ -24,12 +24,15 @@ import androidx.lifecycle.ViewModelProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.DRAWER_KEY
+import io.github.akiraaa47sketch.launcher.data.Folder
+import io.github.akiraaa47sketch.launcher.data.isFolderKey
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
 import io.github.akiraaa47sketch.launcher.data.WidgetItem
 import io.github.akiraaa47sketch.launcher.data.WidgetKind
 import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,6 +119,25 @@ class DragAndDropFlowTest {
         finger = to
     }
 
+    /** How far the carried icon is from the finger: it stays where it was grabbed when the drag began. */
+    private var hang = Offset.Zero
+
+    /**
+     * Picks up the app at [at] and carries it: the long press, then a move past the
+     * touch slop, which starts the drag (until then the app's menu is open).
+     */
+    private fun carry(at: Offset) {
+        pickUp(at)
+        val start = at + Offset(0f, -64f)
+        moveTo(start, steps = 1)
+        hang = at - start
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+    }
+
+    /** Moves the finger so that the carried icon ends at [to] (apps go by the icon). */
+    private fun aim(to: Offset, steps: Int = 10) = moveTo(to - hang, steps)
+
     private fun drop() {
         compose.onRoot().performTouchInput { up() }
         compose.waitForIdle()
@@ -139,11 +161,16 @@ class DragAndDropFlowTest {
         compose.onAllNodes(clickable, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter(::onScreen)
 
     /** The glass tile just above the name of an app. */
-    private fun tileOf(label: String): Offset {
+    private fun tileOf(label: String): Offset = tileBounds(label).center
+
+    private fun tileBounds(label: String): Rect {
         val name = bounds(label)
         return touchable().filter { it.center.y < name.center.y && name.center.x in it.left..it.right }
-            .maxBy { it.center.y }.center
+            .maxBy { it.center.y }
     }
+
+    /** The right part of an app's tile: there the carried app goes after it (in the middle it would go into it). */
+    private fun rightOf(label: String): Offset = tileBounds(label).let { it.center + Offset(it.width * 0.42f, 0f) }
 
     /** The places of the dock (the drawer button is one of them), left to right. */
     private fun dockTiles(): List<Offset> {
@@ -214,10 +241,50 @@ class DragAndDropFlowTest {
     @Test
     fun appsMakeRoomInTheGrid() {
         skipFirstStart()
-        pickUp(tileOf("App 01"))
-        moveTo(tileOf("App 06"))
+        carry(tileOf("App 01"))
+        aim(rightOf("App 06"))
         drop()
         assertEquals(listOf(2, 3, 4, 5, 6, 1, 7, 8).map(::key), favorites)
+    }
+
+    @Test
+    fun anAppHeldOverAnotherMakesAFolder() {
+        skipFirstStart()
+        carry(tileOf("App 01"))
+        aim(tileOf("App 06"))
+        // a moment over the middle of App 06: it would go into it
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/drag_into.png")
+        // nothing moved out of the way meanwhile
+        drop()
+        val folder = favorites[5]!!
+        assertTrue(isFolderKey(folder))
+        assertEquals(listOf(null, 2, 3, 4, 5, null, 7, 8).map { it?.let(::key) }, favorites.mapIndexed { i, k -> if (i == 5) null else k })
+        assertEquals(Folder("Pasta", listOf(key(6), key(1))), layout.folders[folder])
+
+        // a tap opens it, with its two apps and its name
+        compose.onRoot().performTouchInput { click(tileOf("Pasta")) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/drag_folder_open.png")
+        // (the drawer, made ahead of time, has them too, below the screen)
+        assertTrue(compose.onAllNodesWithText("App 06").fetchSemanticsNodes().any { onScreen(it.boundsInRoot) })
+        assertTrue(compose.onAllNodesWithText("App 01").fetchSemanticsNodes().any { onScreen(it.boundsInRoot) })
+
+        // a third app joins it
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("App 06").fetchSemanticsNodes().none { onScreen(it.boundsInRoot) })
+        carry(tileOf("App 02"))
+        aim(tileOf("Pasta"))
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        drop()
+        assertEquals(listOf(key(6), key(1), key(2)), layout.folders[folder]!!.apps)
     }
 
     @Test

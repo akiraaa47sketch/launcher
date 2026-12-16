@@ -69,6 +69,9 @@ internal class GridGeometry {
     var cellWidth = 0f
     var rowHeight = 0
     var rowGap = 0
+
+    /** Size of the glass tiles of the apps (px), at the top of the cells. */
+    var tile = 0f
 }
 
 /**

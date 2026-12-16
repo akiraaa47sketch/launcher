@@ -73,6 +73,7 @@ class MediaRepository(private val context: Context, private val remembers: Boole
     private var listening = false
     private var lastBitmap: Bitmap? = null
     private var lastArt: ImageBitmap? = null
+    private var wasPlaying = false
 
     private var lastPackage: String?
         get() = prefs.getString("last_package", null)
@@ -225,6 +226,7 @@ class MediaRepository(private val context: Context, private val remembers: Boole
     private fun detach() {
         controller?.unregisterCallback(callback)
         controller = null
+        wasPlaying = false
     }
 
     private fun publish() {
@@ -244,8 +246,15 @@ class MediaRepository(private val context: Context, private val remembers: Boole
         val artist = meta?.getString(MediaMetadataCompat.METADATA_KEY_ARTIST)
             ?: meta?.getString(MediaMetadataCompat.METADATA_KEY_ALBUM_ARTIST)
             ?: meta?.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE) ?: ""
-        val playing = playback?.state == PlaybackStateCompat.STATE_PLAYING ||
-            playback?.state == PlaybackStateCompat.STATE_BUFFERING
+        val playing = when (playback?.state) {
+            PlaybackStateCompat.STATE_PLAYING, PlaybackStateCompat.STATE_BUFFERING -> true
+            // going to another song: it goes on doing what it did, so ▶ and the cover don't flicker
+            PlaybackStateCompat.STATE_SKIPPING_TO_NEXT, PlaybackStateCompat.STATE_SKIPPING_TO_PREVIOUS,
+            PlaybackStateCompat.STATE_SKIPPING_TO_QUEUE_ITEM, PlaybackStateCompat.STATE_CONNECTING,
+            -> wasPlaying
+            else -> false
+        }
+        wasPlaying = playing
         val shuffle = runCatching { c.shuffleMode }.getOrDefault(PlaybackStateCompat.SHUFFLE_MODE_NONE)
         if (title.isEmpty() && !playing) {
             _state.value = idleState(hasAccess = true)

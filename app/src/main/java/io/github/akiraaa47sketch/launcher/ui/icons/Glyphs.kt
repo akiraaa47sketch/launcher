@@ -263,6 +263,29 @@ object Glyphs {
         drawRoundRect(color, Offset(14f * u, 4.5f * u), Size(4f * u, 15f * u), CornerRadius(1.6f * u))
     }
 
+    /**
+     * [play] at 0 turning into [pause] at 1: the triangle splits down the middle,
+     * its back becoming the left bar and its tip the right one.
+     */
+    fun DrawScope.playPause(color: Color, p: Float) = grid24 { u ->
+        fun x(play: Float, pause: Float) = (play + (pause - play) * p) * u
+        val path = Path().apply {
+            moveTo(x(7.5f, 7.6f), x(4.8f, 6.1f))
+            lineTo(x(13.25f, 8.4f), x(8.4f, 6.1f))
+            lineTo(x(13.25f, 8.4f), x(15.6f, 17.9f))
+            lineTo(x(7.5f, 7.6f), x(19.2f, 17.9f))
+            close()
+            moveTo(x(13.25f, 15.6f), x(8.4f, 6.1f))
+            lineTo(x(19f, 16.4f), x(12f, 6.1f))
+            lineTo(x(19f, 16.4f), x(12f, 17.9f))
+            lineTo(x(13.25f, 15.6f), x(15.6f, 17.9f))
+            close()
+        }
+        // the outline rounds the corners: as the triangle's at 0, as the bars' at 1
+        drawPath(path, color)
+        drawPath(path, color, style = Stroke((1.6f + 1.6f * p).coerceAtLeast(1f) * u, join = StrokeJoin.Round))
+    }
+
     /** "Play on" (speaker / cast) icon: rings over a triangle. */
     fun DrawScope.output(color: Color) = grid24 { u ->
         val stroke = Stroke(1.8f * u, cap = StrokeCap.Round)
@@ -608,6 +631,38 @@ object Glyphs {
     fun DrawScope.island(color: Color) = grid24 { u ->
         drawRoundRect(color, Offset(5.5f * u, 2.5f * u), Size(13f * u, 19f * u), CornerRadius(3.2f * u), style = Stroke(1.7f * u))
         drawRoundRect(color, Offset(8.6f * u, 5f * u), Size(6.8f * u, 2.6f * u), CornerRadius(1.3f * u))
+    }
+
+    /** An alarm clock: a round face with two bells on top and two feet. */
+    fun DrawScope.alarm(color: Color) = grid24 { u ->
+        val sw = 1.9f * u
+        drawCircle(color, 7.4f * u, Offset(12f * u, 13f * u), style = Stroke(sw))
+        drawLine(color, Offset(12f * u, 13f * u), Offset(12f * u, 9.2f * u), sw, StrokeCap.Round)
+        drawLine(color, Offset(12f * u, 13f * u), Offset(14.6f * u, 14.6f * u), sw, StrokeCap.Round)
+        drawArc(color, 200f, 70f, false, Offset(2.2f * u, 2.4f * u), Size(7f * u, 7f * u), style = Stroke(sw, cap = StrokeCap.Round))
+        drawArc(color, 270f, 70f, false, Offset(14.8f * u, 2.4f * u), Size(7f * u, 7f * u), style = Stroke(sw, cap = StrokeCap.Round))
+        drawLine(color, Offset(7.4f * u, 19.6f * u), Offset(6f * u, 21.4f * u), sw, StrokeCap.Round)
+        drawLine(color, Offset(16.6f * u, 19.6f * u), Offset(18f * u, 21.4f * u), sw, StrokeCap.Round)
+    }
+
+    /** A message: a speech bubble with a dot at its corner (the notifications). */
+    fun DrawScope.message(color: Color) = grid24 { u ->
+        val sw = 1.9f * u
+        val p = Path().apply {
+            moveTo(13.5f * u, 5f * u)
+            lineTo(6.5f * u, 5f * u)
+            quadraticTo(3.5f * u, 5f * u, 3.5f * u, 8f * u)
+            lineTo(3.5f * u, 14.5f * u)
+            quadraticTo(3.5f * u, 17.5f * u, 6.5f * u, 17.5f * u)
+            lineTo(8f * u, 17.5f * u)
+            lineTo(8f * u, 20.5f * u)
+            lineTo(11.6f * u, 17.5f * u)
+            lineTo(16f * u, 17.5f * u)
+            quadraticTo(19f * u, 17.5f * u, 19f * u, 14.5f * u)
+            lineTo(19f * u, 11.5f * u)
+        }
+        drawPath(p, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(color, 2.8f * u, Offset(18.6f * u, 5.6f * u))
     }
 
     /** A battery lying down, filled as far as [level] (0..1) with [fill]. */

@@ -1,6 +1,8 @@
 package io.github.akiraaa47sketch.launcher.island
 
+import android.annotation.SuppressLint
 import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -25,7 +27,10 @@ import android.provider.Settings
 import android.view.Display
 import android.view.DisplayCutout
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.annotation.MainThread
@@ -36,13 +41,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntSize
 import androidx.core.content.ContextCompat
+import io.github.akiraaa47sketch.launcher.data.IslandTap
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.MediaRepository
 import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.ui.island.Island
 import io.github.akiraaa47sketch.launcher.ui.island.IslandActions
 import io.github.akiraaa47sketch.launcher.ui.island.IslandGeometry
+import io.github.akiraaa47sketch.launcher.ui.island.IslandGesture
+import io.github.akiraaa47sketch.launcher.ui.island.IslandLook
 import io.github.akiraaa47sketch.launcher.ui.island.IslandSizes
+import io.github.akiraaa47sketch.launcher.ui.island.describe
+import io.github.akiraaa47sketch.launcher.ui.island.gesture
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import io.github.akiraaa47sketch.launcher.util.ComposeOverlay
@@ -59,9 +69,15 @@ import kotlin.math.roundToInt
 /**
  * The island of the iPhone over every app, run by the accessibility service (which may
  * draw over everything). It follows the music, the notifications that last (calls,
- * timers, directions), the charger, the ringer and the headphones, and shows them
- * around the front camera. It hides with the screen off and while the phone lies down
- * (videos and games), and its window only takes the touches on the island itself.
+ * timers, directions), the ones that come (messages…), the charger, the ringer and the
+ * headphones, and shows them around the front camera. It hides with the screen off and
+ * while the phone lies down (videos and games).
+ *
+ * It has two windows. The one that shows the island is always as wide as the island
+ * gets (a window that changes width shows its picture out of place for a moment: the
+ * island jumped to a side as it closed) and takes no touches while the island is small.
+ * Over the small island lies a second window without a picture, just its size, that
+ * takes the touches on the island and only those.
  *
  * Everything here runs on the main thread.
  */
@@ -102,17 +118,39 @@ class IslandController(private val context: Context) : IslandActions {
     /** The charger came in with the screen off: it is told if the screen comes on with it. */
     private var chargingInTheDark: Pair<IslandAlert.Charging, Long>? = null
 
+    /** The notification being told (open: the user reads it). */
+    private var banner: IslandShow.Banner? = null
+
+    /** The last notification seen, told or not: the ones before the island started aren't news. */
+    private var seenSerial = 0L
+    private var lastNoticeKey: String? = null
+
     /** What the island shows now. */
     var show: IslandShow by mutableStateOf(IslandShow.Hidden)
         private set
 
+    /** A finger on the small island (it gives a little). */
+    private var pressed by mutableStateOf(false)
+
+    /** The user types an answer: the island's window takes the keyboard. */
+    private var replying by mutableStateOf(false)
+    private var look by mutableStateOf(IslandLook())
+
     private var geometry by mutableStateOf(IslandGeometry(screenWidth = 1, centerX = 0, centerY = 0, hole = 0))
     private var overlay: ComposeOverlay? = null
+    private var pad: TouchPad? = null
+
+    /** The size of the island once it settled, for the window that takes its touches. */
+    private var settledSize: IntSize? = null
 
     /** The island's window while it shows. */
     internal val overlayView: View? get() = overlay?.view
     internal val windowParams: WindowManager.LayoutParams? get() = overlay?.params
     internal val islandGeometry: IslandGeometry get() = geometry
+
+    /** The window that takes the touches on the small island. */
+    internal val touchView: View? get() = pad?.takeIf { it.added }?.view
+    internal val touchParams: WindowManager.LayoutParams? get() = pad?.takeIf { it.added }?.params
 
     private val refresh = Runnable { update() }
     private val alertEnds = Runnable {
@@ -120,6 +158,7 @@ class IslandController(private val context: Context) : IslandActions {
         update()
     }
     private val collapseLater = Runnable { collapse() }
+    private val bannerEnds = Runnable { endBanner() }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key == "settings") readSettings()
@@ -169,8 +208,10 @@ class IslandController(private val context: Context) : IslandActions {
         }
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         media.start()
+        seenSerial = LiveNotifications.notice.value?.serial ?: 0L
         scope.launch { media.state.collect { mediaChanged(it) } }
         scope.launch { LiveNotifications.notes.collect { notesChanged(it) } }
+        scope.launch { LiveNotifications.notice.collect { noticeChanged(it) } }
         // the access to the notifications came (or came back): the players can be seen now
         scope.launch { LiveNotifications.connected.collect { if (it) media.start() } }
         update()
@@ -185,6 +226,8 @@ class IslandController(private val context: Context) : IslandActions {
         runCatching { audio?.unregisterAudioDeviceCallback(devices) }
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         handler.removeCallbacksAndMessages(null)
+        banner = null
+        replying = false
         removeWindow()
         show = IslandShow.Hidden
     }
@@ -203,7 +246,12 @@ class IslandController(private val context: Context) : IslandActions {
             val g = measure()
             if (g != geometry) {
                 geometry = g
-                overlay?.update { x = g.centerX - g.screenWidth / 2 }
+                val sizes = IslandSizes(g, context.resources.displayMetrics.density)
+                overlay?.update {
+                    x = g.centerX - g.screenWidth / 2
+                    width = sizes.windowWidth
+                }
+                settledSize?.let { pad?.place(it) }
             }
         }
         update()
@@ -214,8 +262,20 @@ class IslandController(private val context: Context) : IslandActions {
         if (json == settingsJson) return
         settingsJson = json
         settings = LauncherSettings.fromJson(json)
-        if (!settings.island || !settings.islandAlerts) alert = null
+        look = IslandLook(settings.islandColor, settings.islandGlow, settings.islandHaptics)
+        alert?.let { if (!wanted(it.alert)) alert = null }
+        if (!settings.islandNotices) {
+            banner = null
+            replying = false
+        }
         update()
+    }
+
+    /** Whether the settings want this alert. */
+    private fun wanted(a: IslandAlert): Boolean = settings.island && when (a) {
+        is IslandAlert.Charging -> settings.islandCharging
+        is IslandAlert.Ringer -> settings.islandRinger
+        is IslandAlert.Headphones -> settings.islandHeadphones
     }
 
     internal fun mediaChanged(state: MediaState) {
@@ -234,6 +294,7 @@ class IslandController(private val context: Context) : IslandActions {
         if (settings.islandLive && (ringingNow - ringing).isNotEmpty()) {
             expandedId = null
             handler.removeCallbacks(collapseLater)
+            if (banner?.open == true) endBanner(update = false)
         }
         ringing = ringingNow
         notes = list
@@ -246,8 +307,11 @@ class IslandController(private val context: Context) : IslandActions {
         if (!on) {
             alert = null
             expandedId = null
+            banner = null
+            replying = false
             handler.removeCallbacks(alertEnds)
             handler.removeCallbacks(collapseLater)
+            handler.removeCallbacks(bannerEnds)
         } else {
             media.start()
         }
@@ -289,10 +353,50 @@ class IslandController(private val context: Context) : IslandActions {
         found?.let { alert(it) }
     }
 
+    /** A notification came (a message…), or the last one went (null). */
+    internal fun noticeChanged(notice: Notice?) {
+        val current = banner
+        if (notice == null) {
+            // read or cleared elsewhere: it goes from the island too
+            if (current != null && current.notice.key == lastNoticeKey) endBanner()
+            lastNoticeKey = null
+            return
+        }
+        lastNoticeKey = notice.key
+        if (notice.serial <= seenSerial) return
+        seenSerial = notice.serial
+        val s = settings
+        if (!started || !s.island || !s.islandNotices || !screenOn || !portrait) return
+        // the app in front shows its own; the user's open island isn't taken away
+        if (notice.packageName == foreground || expandedId != null) return
+        val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        val told = if (locked && !s.islandNoticeLocked) notice.hidden() else notice
+        if (current != null && current.open) {
+            // reading one: the next message of the same chat comes into it, others wait in the notifications
+            if (current.notice.key == told.key && !replying) {
+                banner = current.copy(notice = told)
+                touched()
+                update()
+            }
+            return
+        }
+        banner = IslandShow.Banner(told)
+        handler.removeCallbacks(bannerEnds)
+        handler.postDelayed(bannerEnds, s.islandNoticeSeconds.coerceIn(2, 15) * 1000L)
+        update()
+    }
+
+    private fun endBanner(update: Boolean = true) {
+        handler.removeCallbacks(bannerEnds)
+        banner = null
+        replying = false
+        if (update) update()
+    }
+
     /** Tells something for a moment (charging, silent mode, headphones). */
     internal fun alert(a: IslandAlert) {
         if (!screenOn && a is IslandAlert.Charging) chargingInTheDark = a to SystemClock.elapsedRealtime()
-        if (!started || !settings.island || !settings.islandAlerts || !screenOn || !portrait) return
+        if (!started || !wanted(a) || !screenOn || !portrait) return
         alert = IslandShow.Alert(a, ++alerts)
         handler.removeCallbacks(alertEnds)
         handler.postDelayed(alertEnds, IslandRules.ALERT_MS)
@@ -333,7 +437,13 @@ class IslandController(private val context: Context) : IslandActions {
         if (closedId != null && lives.none { it.id == closedId && (it as? Live.Note)?.note?.kind == LiveKind.Ringing }) {
             closedId = null
         }
-        val next = if (on) IslandRules.show(lives, alert.takeIf { s.islandAlerts }, expandedId, closedId) else IslandShow.Hidden
+        if (!on || !s.islandNotices) banner = null
+        if (banner == null) replying = false
+        val next = if (on) {
+            IslandRules.show(lives, alert?.takeIf { wanted(it.alert) }, expandedId, closedId, banner)
+        } else {
+            IslandShow.Hidden
+        }
         // paused a moment ago: the music goes when its moment is up
         handler.removeCallbacks(refresh)
         val paused = pausedAt
@@ -350,52 +460,83 @@ class IslandController(private val context: Context) : IslandActions {
     private fun set(next: IslandShow, animate: Boolean) {
         show = next
         if (next == IslandShow.Hidden) {
+            pad?.away()
             if (animate) overlay?.let { o -> flags(o, next) } else removeWindow()
             return
         }
         val o = overlay ?: addWindow() ?: return
         flags(o, next)
+        // the touches follow the island once it has settled in its new shape (see settled)
+        if (usesPad(next)) pad?.say(next) else pad?.away()
     }
+
+    /** The island is open (the controls, a notification to read): its own window takes the touches. */
+    private fun isOpen(s: IslandShow) = s is IslandShow.Expanded || (s is IslandShow.Banner && s.open)
+
+    /** The small island (and a notification that comes): the window over it takes the touches. */
+    private fun usesPad(s: IslandShow) = s is IslandShow.Compact || s is IslandShow.Alert || (s is IslandShow.Banner && !s.open)
 
     private fun flags(o: ComposeOverlay, s: IslandShow) {
         var f = BASE_FLAGS
-        // a touch out of the open island closes it
-        if (s is IslandShow.Expanded) f = f or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        if (s == IslandShow.Hidden) f = f or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        if (o.params.flags != f) o.update { flags = f }
+        if (!isOpen(s)) {
+            f = f or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else if (!replying) {
+            // a touch out of the open island closes it (not while typing: the keyboard is out of it)
+            f = f or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        }
+        // typing an answer: the window takes the keyboard
+        if (replying && isOpen(s)) f = f and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        val input = if (f and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0) {
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+        }
+        if (o.params.flags != f || o.params.softInputMode != input) {
+            o.update {
+                flags = f
+                softInputMode = input
+            }
+        }
+    }
+
+    private fun sizes() = IslandSizes(geometry, context.resources.displayMetrics.density)
+
+    private fun layoutParams(width: Int, height: Int, flags: Int, title: String) = WindowManager.LayoutParams(
+        width,
+        height,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        flags,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        x = geometry.centerX - geometry.screenWidth / 2
+        y = 0
+        this.title = title
+        if (Build.VERSION.SDK_INT >= 30) {
+            // over the status bar and around the camera, whatever their insets
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            fitInsetsTypes = 0
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
     }
 
     private fun addWindow(): ComposeOverlay? {
-        val g = geometry
-        val sizes = IslandSizes(g, context.resources.displayMetrics.density)
-        val start = sizes.window(sizes.dot, sizes.dot)
-        val params = WindowManager.LayoutParams(
-            start.width,
-            start.height,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            BASE_FLAGS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = g.centerX - g.screenWidth / 2
-            y = 0
-            title = "Ilha"
-            if (Build.VERSION.SDK_INT >= 30) {
-                // over the status bar and around the camera, whatever their insets
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                fitInsetsTypes = 0
-            } else if (Build.VERSION.SDK_INT >= 28) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+        val sizes = sizes()
+        val start = sizes.window(sizes.dot)
+        val params = layoutParams(start.width, start.height, BASE_FLAGS or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, "Ilha")
         val theme = ThemeColors(settings.colorMode.shift(null))
-        val o = ComposeOverlay(context, params, onOutside = ::collapse) {
+        val o = ComposeOverlay(context, params, onOutside = ::collapse, onBack = { replying(false) }) {
             CompositionLocalProvider(LocalTheme provides theme) {
                 Island(
                     show = show,
                     geometry = geometry,
                     actions = this@IslandController,
+                    look = look,
+                    pressed = pressed,
+                    replying = replying,
                     onWindow = ::resize,
+                    onSettled = ::settled,
                     onGone = ::gone,
                 )
             }
@@ -417,6 +558,18 @@ class IslandController(private val context: Context) : IslandActions {
         }
     }
 
+    /** The island stopped moving ([size]), or starts to (null). */
+    private fun settled(size: IntSize?) {
+        settledSize = size
+        if (size == null || !usesPad(show)) {
+            pad?.away()
+            return
+        }
+        val p = pad ?: TouchPad().also { pad = it }
+        p.say(show)
+        p.place(size)
+    }
+
     /** The island went back into the camera. */
     private fun gone() {
         if (show == IslandShow.Hidden) removeWindow()
@@ -425,6 +578,61 @@ class IslandController(private val context: Context) : IslandActions {
     private fun removeWindow() {
         overlay?.remove()
         overlay = null
+        pad?.remove()
+        pad = null
+        settledSize = null
+        pressed = false
+    }
+
+    /** A gesture on the small island (from the window over it). */
+    private fun padGesture(g: IslandGesture, view: View) {
+        gesture(g, show) {
+            if (settings.islandHaptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+
+    /**
+     * The window over the small island: no picture, just the island's size, so that it
+     * takes the touches on the island and the app below gets every other one.
+     */
+    private inner class TouchPad {
+        val view = PadView(context, ::padGesture) { pressed = it }
+        val params = layoutParams(1, 1, BASE_FLAGS or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, "Ilha (toque)")
+        var added = runCatching { windows.addView(view, params) }.isSuccess
+            private set
+
+        fun place(size: IntSize) {
+            val top = sizes().top.roundToInt()
+            val x = geometry.centerX - geometry.screenWidth / 2
+            val f = BASE_FLAGS
+            if (params.width == size.width && params.height == size.height && params.y == top && params.x == x && params.flags == f) return
+            params.width = size.width
+            params.height = size.height
+            params.x = x
+            params.y = top
+            params.flags = f
+            if (added) runCatching { windows.updateViewLayout(view, params) }
+        }
+
+        /** Takes no touches (the island moves, opens or goes). */
+        fun away() {
+            view.cancel()
+            val f = BASE_FLAGS or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            if (params.flags == f) return
+            params.flags = f
+            if (added) runCatching { windows.updateViewLayout(view, params) }
+        }
+
+        /** What the island shows, for TalkBack. */
+        fun say(s: IslandShow) {
+            view.contentDescription = "Ilha: " + describe(s)
+        }
+
+        fun remove() {
+            view.cancel()
+            if (added) runCatching { windows.removeView(view) }
+            added = false
+        }
     }
 
     /** Where the front camera is, from the screen's cutout (the middle of the top if there is none). */
@@ -491,6 +699,23 @@ class IslandController(private val context: Context) : IslandActions {
 
     // what a touch on the island does
 
+    override fun tap(show: IslandShow) {
+        when (show) {
+            // like holding it, unless the settings say a tap opens the app
+            is IslandShow.Compact -> if (settings.islandTap == IslandTap.OpenApp) open(show) else expand(show.live)
+            is IslandShow.Banner -> when {
+                show.open -> touched()
+                // locked and hidden: the phone asks to unlock, then the app opens
+                settings.islandTap == IslandTap.OpenApp || show.notice.locked -> open(show)
+                else -> expandBanner()
+            }
+            // open: a tap away from its buttons keeps it open a while longer
+            is IslandShow.Expanded -> touched()
+            is IslandShow.Alert -> open(show)
+            IslandShow.Hidden -> Unit
+        }
+    }
+
     override fun open(show: IslandShow) {
         when (show) {
             is IslandShow.Compact -> openLive(show.live)
@@ -507,11 +732,49 @@ class IslandController(private val context: Context) : IslandActions {
                 alert = null
                 handler.removeCallbacks(alertEnds)
             }
+            is IslandShow.Banner -> {
+                val notice = show.notice
+                send(notice.open)
+                if (notice.autoCancel) LiveNotifications.cancel(notice.key)
+                endBanner(update = false)
+            }
             IslandShow.Hidden -> Unit
         }
         expandedId = null
         handler.removeCallbacks(collapseLater)
         update()
+    }
+
+    override fun expandBanner() {
+        val b = banner?.takeUnless { it.notice.locked } ?: return
+        handler.removeCallbacks(bannerEnds)
+        banner = b.copy(open = true)
+        expandedId = null
+        touched()
+        update()
+    }
+
+    override fun noticeAction(notice: Notice, action: LiveAction) {
+        send(action.intent)
+        endBanner()
+    }
+
+    override fun replying(on: Boolean) {
+        val b = banner
+        if (on == replying || (on && (b == null || !b.open))) return
+        replying = on
+        touched()
+        update()
+    }
+
+    override fun reply(notice: Notice, action: LiveAction, text: String) {
+        LiveNotifications.reply(context, notice, action, text)
+        endBanner()
+    }
+
+    override fun clear(notice: Notice) {
+        LiveNotifications.cancel(notice.key)
+        endBanner()
     }
 
     private fun openLive(live: Live) {
@@ -531,6 +794,11 @@ class IslandController(private val context: Context) : IslandActions {
     override fun collapse() {
         handler.removeCallbacks(collapseLater)
         val current = show
+        if (current is IslandShow.Banner) {
+            // a notification swiped away, or left alone: it stays in the notifications
+            endBanner()
+            return
+        }
         if (expandedId != null) {
             // paused in the open player: it stays small for a moment
             if (expandedId == Live.MUSIC && !music.isPlaying) pausedAt = SystemClock.elapsedRealtime()
@@ -568,10 +836,10 @@ class IslandController(private val context: Context) : IslandActions {
         if (expandedId != null) touched()
     }
 
-    /** The open island goes back to small a while after the last touch. */
+    /** The open island goes back to small a while after the last touch (not while typing). */
     private fun touched() {
         handler.removeCallbacks(collapseLater)
-        if (expandedId != null) handler.postDelayed(collapseLater, IslandRules.EXPANDED_MS)
+        if ((expandedId != null || banner?.open == true) && !replying) handler.postDelayed(collapseLater, IslandRules.EXPANDED_MS)
     }
 
     private fun startActivity(intent: Intent) {
@@ -597,5 +865,90 @@ class IslandController(private val context: Context) : IslandActions {
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+    }
+}
+
+/**
+ * Takes the touches on the small island and tells what they were: a tap, a long press, or
+ * a swipe down or up. [onPress] says while a finger is on it.
+ */
+@SuppressLint("ViewConstructor")
+internal class PadView(
+    context: Context,
+    private val onGesture: (IslandGesture, View) -> Unit,
+    private val onPress: (Boolean) -> Unit,
+) : View(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val swipe = 24 * context.resources.displayMetrics.density
+    private var downY = 0f
+    private var dy = 0f
+
+    /** 0: nothing, 1: a finger down (a tap so far), 2: a drag, 3: held long. */
+    private var state = 0
+    private val longPress = Runnable {
+        if (state == 1) {
+            state = 3
+            onPress(false)
+            onGesture(IslandGesture.LongPress, this)
+        }
+    }
+
+    init {
+        isClickable = true
+        isLongClickable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downY = event.rawY
+                dy = 0f
+                state = 1
+                onPress(true)
+                removeCallbacks(longPress)
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            MotionEvent.ACTION_MOVE -> {
+                dy = event.rawY - downY
+                if (state == 1 && kotlin.math.abs(dy) > slop) {
+                    state = 2
+                    removeCallbacks(longPress)
+                    onPress(false)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
+                onPress(false)
+                val was = state
+                state = 0
+                when {
+                    was == 1 -> performClick()
+                    was == 2 && dy > swipe -> onGesture(IslandGesture.SwipeDown, this)
+                    was == 2 && dy < -swipe -> onGesture(IslandGesture.SwipeUp, this)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> cancel()
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        onGesture(IslandGesture.Tap, this)
+        return true
+    }
+
+    override fun performLongClick(): Boolean {
+        super.performLongClick()
+        onGesture(IslandGesture.LongPress, this)
+        return true
+    }
+
+    /** Forgets a touch going on. */
+    fun cancel() {
+        removeCallbacks(longPress)
+        if (state != 0) onPress(false)
+        state = 0
     }
 }

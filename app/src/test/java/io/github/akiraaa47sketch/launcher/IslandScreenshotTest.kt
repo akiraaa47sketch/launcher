@@ -1,5 +1,6 @@
 package io.github.akiraaa47sketch.launcher
 
+import android.app.RemoteInput
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Canvas
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipeUp
@@ -48,6 +50,7 @@ import io.github.akiraaa47sketch.launcher.island.Live
 import io.github.akiraaa47sketch.launcher.island.LiveAction
 import io.github.akiraaa47sketch.launcher.island.LiveKind
 import io.github.akiraaa47sketch.launcher.island.LiveNote
+import io.github.akiraaa47sketch.launcher.island.Notice
 import io.github.akiraaa47sketch.launcher.island.RingerMode
 import io.github.akiraaa47sketch.launcher.ui.island.Island
 import io.github.akiraaa47sketch.launcher.ui.island.IslandActions
@@ -98,12 +101,19 @@ class IslandScreenshotTest {
     )
 
     private var show by mutableStateOf<IslandShow>(IslandShow.Hidden)
+    private var replying by mutableStateOf(false)
     private val events = mutableListOf<String>()
     private val windows = mutableListOf<IntSize>()
     private var gone = 0
 
     private val actions = object : IslandActions {
+        override fun tap(show: IslandShow) { events += "tap" }
         override fun open(show: IslandShow) { events += "open" }
+        override fun expandBanner() { events += "expandBanner" }
+        override fun noticeAction(notice: Notice, action: LiveAction) { events += "notice:${action.title}" }
+        override fun replying(on: Boolean) { events += "replying:$on" }
+        override fun reply(notice: Notice, action: LiveAction, text: String) { events += "reply:$text" }
+        override fun clear(notice: Notice) { events += "clear" }
         override fun expand(live: Live) { events += "expand:${live.id}" }
         override fun collapse() { events += "collapse" }
         override fun playPause() { events += "playPause" }
@@ -122,6 +132,7 @@ class IslandScreenshotTest {
                         show = show,
                         geometry = geometry,
                         actions = actions,
+                        replying = replying,
                         onWindow = { windows += it },
                         onGone = { gone++ },
                     )
@@ -212,9 +223,10 @@ class IslandScreenshotTest {
         // swiping up closes it
         compose.onNodeWithContentDescription("Ilha: tocando My Own Summer, Deftones, aberta").performTouchInput { swipeUp() }
         assertEquals("collapse", events.last())
-        // the window grew before the island did, and fits it when it settles
-        val last = windows.last()
-        assertEquals(IntSize(sizes.wide.roundToInt(), (sizes.top + 188 * density).roundToInt()), last)
+        // the window grew before the island did, and fits it when it settles; it is always
+        // as wide as the island gets, so that the island never moves sideways
+        assertEquals(sizes.window(188 * density, settled = true), windows.last())
+        assertTrue(windows.all { it.width == sizes.windowWidth })
 
         // paused: the bars lie down; then it goes back into the camera
         showing(IslandShow.Compact(Live.Music(media.copy(isPlaying = false))))
@@ -286,6 +298,61 @@ class IslandScreenshotTest {
         compose.onNodeWithText("Conectado").assertExists()
         // a tap on an alert
         compose.onNodeWithContentDescription("Ilha: Galaxy Buds2 Pro conectado").performClick()
-        assertEquals(listOf("open"), events)
+        assertEquals(listOf("tap"), events)
+        // the alerts and the music in between don't move the window sideways
+        assertTrue(windows.all { it.width == sizes.windowWidth })
+    }
+
+    @Test
+    fun notifications() {
+        start()
+        val answer = LiveAction(
+            "Responder", ActionTone.Plain, null,
+            inputs = listOf(RemoteInput.Builder("answer").setLabel("Responder").build()),
+        )
+        val message = Notice(
+            key = "0|com.whatsapp|7",
+            packageName = "com.whatsapp",
+            app = "WhatsApp",
+            title = "Ana Souza",
+            text = "Oi! Já saí de casa\nChego em 10 minutos, me espera na frente",
+            actions = listOf(answer, LiveAction("Marcar como lida", ActionTone.Plain, null)),
+            postedAt = now - 60_000,
+            serial = 1,
+        )
+        // it comes: who, and the last thing said
+        showing(IslandShow.Banner(message))
+        capture("island_notice")
+        compose.onNodeWithText("Ana Souza").assertExists()
+        compose.onNodeWithText("Chego em 10 minutos, me espera na frente").assertExists()
+        val banner = compose.onNodeWithContentDescription("Ilha: notificação de WhatsApp: Ana Souza")
+        near(sizes.wide, banner.fetchSemanticsNode().boundsInRoot.width)
+        banner.performClick()
+        assertEquals(listOf("tap"), events)
+        banner.performTouchInput { longClick() }
+        assertEquals("expandBanner", events.last())
+
+        // opened: all it says, its buttons, and the answer
+        showing(IslandShow.Banner(message, open = true))
+        capture("island_notice_open")
+        compose.onNodeWithText("Oi! Já saí de casa\nChego em 10 minutos, me espera na frente").assertExists()
+        compose.onNodeWithText("Marcar como lida").performClick()
+        compose.onNodeWithText("Limpar").performClick()
+        compose.onNodeWithText("Responder").performClick()
+        assertEquals(listOf("notice:Marcar como lida", "clear", "replying:true"), events.takeLast(3))
+
+        // typing the answer
+        compose.runOnUiThread {
+            replying = true
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithContentDescription("Resposta").performTextInput("Já tô descendo")
+        compose.mainClock.advanceTimeBy(100)
+        capture("island_notice_reply")
+        compose.onNodeWithContentDescription("Enviar").performClick()
+        assertEquals("reply:Já tô descendo", events.last())
+        compose.onNodeWithContentDescription("Cancelar").performClick()
+        assertEquals("replying:false", events.last())
     }
 }

@@ -8,8 +8,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.BuildConfig
+import io.github.akiraaa47sketch.launcher.data.BadgeStyle
 import io.github.akiraaa47sketch.launcher.data.ColorMode
 import io.github.akiraaa47sketch.launcher.data.DrawerStyle
+import io.github.akiraaa47sketch.launcher.data.IslandColor
+import io.github.akiraaa47sketch.launcher.data.IslandTap
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.VolumeSide
@@ -28,6 +31,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.dots
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.download
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.gear
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.handset
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.headphones
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.image
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
@@ -43,6 +47,8 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.refresh
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.search
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speaker
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.speed
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.timer
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.vibrate
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.widgets
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.zoom
 import io.github.akiraaa47sketch.launcher.ui.sheets.ChoiceChips
@@ -57,7 +63,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.Palette
 
 /** The sheets opened from the home screen. */
-enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note, Volume }
+enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note, Volume, Island }
 
 @Composable
 fun HomeMenuContent(
@@ -79,7 +85,12 @@ private fun percent(v: Float) = "${(v * 100).toInt()}%"
 
 /** Sliders of the glass and the look of the apps; changes show right away. */
 @Composable
-fun AppearanceContent(settings: LauncherSettings, update: ((LauncherSettings) -> LauncherSettings) -> Unit) {
+fun AppearanceContent(
+    settings: LauncherSettings,
+    /** The marks of notifications need the access to them. */
+    notificationAccess: Boolean = true,
+    update: ((LauncherSettings) -> LauncherSettings) -> Unit,
+) {
     fun glass(change: (GlassSettings) -> GlassSettings) = update { it.copy(glass = change(it.glass)) }
     val g = settings.glass
     SheetTitle("Aparência", "As mudanças aparecem na hora atrás deste painel")
@@ -126,6 +137,26 @@ fun AppearanceContent(settings: LauncherSettings, update: ((LauncherSettings) ->
     SheetRow("Nomes dos apps", { search(it) }, trailing = { GlassSwitch(settings.showLabels) }) {
         update { it.copy(showLabels = !it.showLabels) }
     }
+    SheetRow(
+        "Ícones temáticos", { palette(it) }, "Os ícones na cor do launcher (a escolhida em Cor)",
+        trailing = { GlassSwitch(settings.themedIcons) },
+    ) { update { it.copy(themedIcons = !it.themedIcons) } }
+    if (settings.themedIcons) {
+        SheetRow(
+            "Também nos outros apps", { widgets(it) }, "Apps sem ícone temático ganham um, feito do ícone deles",
+            trailing = { GlassSwitch(settings.themedAll) },
+        ) { update { it.copy(themedAll = !it.themedAll) } }
+    }
+    SheetText("Marcas de notificação nos ícones")
+    ChoiceChips(
+        options = BadgeStyle.entries,
+        selected = settings.badges,
+        label = { it.title },
+        onSelect = { style -> update { it.copy(badges = style) } },
+    )
+    if (!notificationAccess && settings.badges != BadgeStyle.Off) {
+        SheetText("Para as marcas aparecerem, dê ao launcher o acesso às notificações (em Configurações › Controle de música).")
+    }
     SheetRow("Dock", { home(it) }, "A barra de apps fixa embaixo", trailing = { GlassSwitch(settings.showDock) }) {
         update { it.copy(showDock = !it.showDock) }
     }
@@ -146,7 +177,7 @@ fun AppearanceContent(settings: LauncherSettings, update: ((LauncherSettings) ->
             it.copy(
                 glass = GlassSettings(), colorMode = ColorMode.Auto, iconSize = 0.5f, columns = 4,
                 showLabels = true, showDock = true, pageEffect = PageEffect.Slide, zoomOnReturn = true,
-                drawerStyle = DrawerStyle.Library,
+                drawerStyle = DrawerStyle.Library, themedIcons = false, themedAll = true, badges = BadgeStyle.Dot,
             )
         }
     }
@@ -211,6 +242,7 @@ fun SettingsContent(
     onDrawerButton: () -> Unit = {},
     volumeEverywhere: Boolean = false,
     onVolumeEverywhere: () -> Unit = {},
+    onIsland: () -> Unit = {},
 ) {
     SheetTitle("Glass Launcher", "Versão ${BuildConfig.VERSION_NAME}")
     SheetSection("Tela inicial")
@@ -224,40 +256,13 @@ fun SettingsContent(
     SheetRow(
         "Ilha estilo iPhone", { island(it) },
         when {
-            !settings.island -> "Desligada"
-            volumeEverywhere -> "Em volta da câmera, por cima de qualquer app"
-            else -> "Em volta da câmera: falta ligar o acesso abaixo"
+            !settings.island -> "Desligada: toque para ver as opções"
+            volumeEverywhere -> "Música, chamadas, notificações e mais: toque para personalizar"
+            else -> "Falta ligar o acesso: toque para ver"
         },
         trailing = { GlassSwitch(settings.island) },
-    ) { update { it.copy(island = !it.island) } }
-    if (settings.island) {
-        if (!volumeEverywhere) {
-            SheetRow(
-                "Ligar a ilha", { info(it) }, "Precisa de um acesso de acessibilidade: toque para ver como",
-                onClick = onVolumeEverywhere,
-            )
-        }
-        SheetRow(
-            "Música", { note(it) }, "A capa e as barrinhas enquanto toca",
-            trailing = { GlassSwitch(settings.islandMusic) },
-        ) { update { it.copy(islandMusic = !it.islandMusic) } }
-        SheetRow(
-            "Chamadas, timers e GPS", { handset(it) }, "O que continua nas notificações, com o tempo correndo",
-            trailing = { GlassSwitch(settings.islandLive) },
-        ) { update { it.copy(islandLive = !it.islandLive) } }
-        SheetRow(
-            "Carregador e modos", { battery(it, 0.6f) }, "Carregando, silencioso e fones, por um instante",
-            trailing = { GlassSwitch(settings.islandAlerts) },
-        ) { update { it.copy(islandAlerts = !it.islandAlerts) } }
-        if (!musicAccess && (settings.islandMusic || settings.islandLive)) {
-            SheetRow(
-                "Acesso às notificações", { bell(it) },
-                "Música, chamadas e timers vêm das notificações: toque para ver como",
-                onClick = onMusic,
-            )
-        }
-        SheetText("Segure ou puxe a ilha para baixo para abrir; toque para ir ao app. Some com o celular deitado.")
-    }
+        onClick = onIsland,
+    )
     SheetSection("Volume")
     SheetRow(
         "Volume estilo iPhone", { speaker(it, 0.6f) },
@@ -309,6 +314,132 @@ fun SettingsContent(
     SheetSection("Sistema")
     SheetRow("Tela inicial padrão", { home(it) }, "Escolha o Glass Launcher como padrão", onClick = onDefaultHome)
     SheetRow("Baixar atualização", { download(it) }, "Abre a página de versões no GitHub", onClick = onUpdate)
+}
+
+/** Everything about the island, on a page of its own. */
+@Composable
+fun IslandSettingsContent(
+    settings: LauncherSettings,
+    update: ((LauncherSettings) -> LauncherSettings) -> Unit,
+    serviceOn: Boolean,
+    notificationAccess: Boolean,
+    onService: () -> Unit,
+    onAccess: () -> Unit,
+) {
+    SheetTitle("Ilha", "Em volta da câmera, por cima de qualquer app")
+    SheetRow(
+        "Ilha estilo iPhone", { island(it) },
+        when {
+            !settings.island -> "Desligada"
+            serviceOn -> "Ligada"
+            else -> "Ligada, mas falta o acesso abaixo"
+        },
+        trailing = { GlassSwitch(settings.island) },
+    ) { update { it.copy(island = !it.island) } }
+    if (!settings.island) return
+    if (!serviceOn) {
+        SheetRow(
+            "Ligar a ilha", { info(it) }, "Precisa de um acesso de acessibilidade: toque para ver como",
+            onClick = onService,
+        )
+    }
+    if (!notificationAccess) {
+        SheetRow(
+            "Acesso às notificações", { bell(it) },
+            "Música, chamadas e notificações vêm daqui: toque para ver como",
+            onClick = onAccess,
+        )
+    }
+
+    SheetSection("Toque na ilha")
+    ChoiceChips(
+        options = IslandTap.entries,
+        selected = settings.islandTap,
+        label = { it.title },
+        onSelect = { tap -> update { it.copy(islandTap = tap) } },
+    )
+    SheetText(
+        if (settings.islandTap == IslandTap.Expand) {
+            "Um toque abre a ilha com os controles. Aberta, toque na capa ou no nome para ir ao app; deslize para cima para fechar."
+        } else {
+            "Um toque vai direto ao app. Segure ou puxe a ilha para baixo para abrir os controles."
+        },
+    )
+
+    SheetSection("O que aparece")
+    SheetRow(
+        "Música", { note(it) }, "A capa e as barrinhas enquanto toca",
+        trailing = { GlassSwitch(settings.islandMusic) },
+    ) { update { it.copy(islandMusic = !it.islandMusic) } }
+    SheetRow(
+        "Chamadas, timers e GPS", { handset(it) }, "O que continua nas notificações, com o tempo correndo",
+        trailing = { GlassSwitch(settings.islandLive) },
+    ) { update { it.copy(islandLive = !it.islandLive) } }
+    SheetRow(
+        "Notificações", { bell(it) }, "Mensagens e avisos que chegam, para ler, responder e limpar",
+        trailing = { GlassSwitch(settings.islandNotices) },
+    ) { update { it.copy(islandNotices = !it.islandNotices) } }
+    SheetRow(
+        "Carregador", { battery(it, 0.6f) }, "A carga quando você liga o carregador",
+        trailing = { GlassSwitch(settings.islandCharging) },
+    ) { update { it.copy(islandCharging = !it.islandCharging) } }
+    SheetRow(
+        "Silencioso e vibrar", { vibrate(it) }, "Quando o modo do toque muda",
+        trailing = { GlassSwitch(settings.islandRinger) },
+    ) { update { it.copy(islandRinger = !it.islandRinger) } }
+    SheetRow(
+        "Fones de ouvido", { headphones(it) }, "Quando fones com fio ou Bluetooth conectam",
+        trailing = { GlassSwitch(settings.islandHeadphones) },
+    ) { update { it.copy(islandHeadphones = !it.islandHeadphones) } }
+
+    if (settings.islandNotices) {
+        SheetSection("Notificações")
+        SheetText("Tempo na ilha")
+        ChoiceChips(
+            options = listOf(3, 5, 8),
+            selected = settings.islandNoticeSeconds,
+            label = { "$it segundos" },
+            onSelect = { n -> update { it.copy(islandNoticeSeconds = n) } },
+        )
+        SheetRow(
+            "Mostrar com o celular bloqueado", { phone(it, false) },
+            if (settings.islandNoticeLocked) "Quem escreveu e a mensagem aparecem na tela de bloqueio" else "Bloqueado, só aparece o app",
+            trailing = { GlassSwitch(settings.islandNoticeLocked) },
+        ) { update { it.copy(islandNoticeLocked = !it.islandNoticeLocked) } }
+        SheetText(
+            "Toque na notificação para ler tudo, responder ou limpar; deslize para cima para dispensar. " +
+                "O app aberto na tela não aparece na ilha. Se a notificação aparecer duas vezes, desligue o " +
+                "\"pop-up\" (mostrar na tela) das notificações desse app nas configurações do Android.",
+        )
+    }
+
+    SheetSection("Aparência")
+    SheetText("Cor das barrinhas da música")
+    ChoiceChips(
+        options = IslandColor.entries,
+        selected = settings.islandColor,
+        label = { it.title },
+        onSelect = { c -> update { it.copy(islandColor = c) } },
+    )
+    SheetRow(
+        "Contorno colorido", { palette(it) }, "Uma linha fina da cor da música em volta da ilha",
+        trailing = { GlassSwitch(settings.islandGlow) },
+    ) { update { it.copy(islandGlow = !it.islandGlow) } }
+    SheetRow(
+        "Vibrar ao abrir", { timer(it) }, "Uma vibração curta quando a ilha abre",
+        trailing = { GlassSwitch(settings.islandHaptics) },
+    ) { update { it.copy(islandHaptics = !it.islandHaptics) } }
+    SheetButton("Voltar ao padrão") {
+        val d = LauncherSettings()
+        update {
+            it.copy(
+                islandMusic = d.islandMusic, islandLive = d.islandLive, islandNotices = d.islandNotices,
+                islandCharging = d.islandCharging, islandRinger = d.islandRinger, islandHeadphones = d.islandHeadphones,
+                islandNoticeSeconds = d.islandNoticeSeconds, islandNoticeLocked = d.islandNoticeLocked,
+                islandTap = d.islandTap, islandColor = d.islandColor, islandGlow = d.islandGlow, islandHaptics = d.islandHaptics,
+            )
+        }
+    }
 }
 
 /** How to let the music card see Spotify & co., step by step. */

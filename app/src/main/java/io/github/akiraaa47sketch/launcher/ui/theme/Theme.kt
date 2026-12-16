@@ -168,6 +168,8 @@ class ThemeColors(val shift: HueShift = HueShift.None) {
     val playButton = listOf(Color(0xFFE2D4FA), Color(0xFFBFA5E6)).map(shift::invoke)
     val playIcon = shift(Color(0xFF1A0E33))
     val badge = shift(Color(0xFF9A4EF2))
+    /** The colour of the themed app icons. */
+    val themedIcon = shift(Color(0xFFCDB6FF))
     val albumPlaceholder = listOf(Color(0xFF3B1E73), Color(0xFF160B2C)).map(shift::invoke)
     val switchOn = listOf(Color(0xFF8B5CF6), Color(0xFFB794FF)).map(shift::invoke)
     val button = listOf(Color(0xFF7C3AED), Color(0xFFA78BFA)).map(shift::invoke)

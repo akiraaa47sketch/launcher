@@ -68,6 +68,58 @@ class VolumeTest {
     }
 
     @Test
+    fun eachSoundOfThePanelHasItsOwnVolume() {
+        for (stream in VolumeStream.entries) {
+            val got = volume.set(stream, 0.5f)
+            val max = audio.getStreamMaxVolume(stream.stream)
+            assertEquals(stream.title, Math.round(0.5f * max), audio.getStreamVolume(stream.stream))
+            assertEquals(stream.title, got, volume.level(stream), 0.001f)
+        }
+        // the ring at nothing: the alarm keeps its own
+        volume.set(VolumeStream.Alarm, 1f)
+        assertEquals(0f, volume.set(VolumeStream.Ring, 0f), 0.001f)
+        assertEquals(1f, volume.level(VolumeStream.Alarm), 0.001f)
+        assertEquals(0, audio.getStreamVolume(AudioManager.STREAM_RING))
+        // the media volume is the bar's
+        volume.set(VolumeStream.Media, 0.25f)
+        assertEquals(volume.level(), volume.level(VolumeStream.Media), 0.001f)
+        assertEquals(Math.round(0.25f * max), audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+    }
+
+    @Test
+    fun theNewSettingsAreKept() {
+        val changed = LauncherSettings(
+            islandTap = IslandTap.OpenApp,
+            islandColor = IslandColor.White,
+            islandGlow = true,
+            islandHaptics = false,
+            islandNotices = false,
+            islandNoticeSeconds = 9,
+            islandNoticeLocked = true,
+            islandCharging = false,
+            islandRinger = true,
+            islandHeadphones = false,
+            badges = BadgeStyle.Count,
+            themedIcons = true,
+            themedAll = false,
+        )
+        assertEquals(changed, LauncherSettings.fromJson(changed.toJson()))
+        // saved by an older version: the island's alerts were one switch
+        val old = JSONObject(LauncherSettings().toJson()).apply {
+            listOf("islandCharging", "islandRinger", "islandHeadphones", "islandTap", "badges", "themedIcons").forEach { remove(it) }
+            put("islandAlerts", false)
+        }.toString()
+        val read = LauncherSettings.fromJson(old)
+        assertFalse(read.islandCharging || read.islandRinger || read.islandHeadphones)
+        assertFalse(read.islandAlerts)
+        // a tap opens the island, the dots show, the icons keep their colours
+        assertEquals(IslandTap.Expand, read.islandTap)
+        assertEquals(BadgeStyle.Dot, read.badges)
+        assertFalse(read.themedIcons)
+        assertEquals(15, LauncherSettings.fromJson("""{"islandNoticeSeconds":99}""").islandNoticeSeconds)
+    }
+
+    @Test
     fun theSettingsOfTheBarAreKept() {
         val changed = LauncherSettings(volumeHud = false, volumeSide = VolumeSide.Right, drawerStyle = DrawerStyle.Grid)
         assertEquals(changed, LauncherSettings.fromJson(changed.toJson()))

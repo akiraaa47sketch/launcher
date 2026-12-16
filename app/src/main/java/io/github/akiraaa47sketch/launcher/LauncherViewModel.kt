@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
+import io.github.akiraaa47sketch.launcher.data.AppCategory
 import io.github.akiraaa47sketch.launcher.data.AppDrop
 import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.AppInfo
@@ -192,7 +193,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val pages = pages.map { page ->
             page.copy(blocks = page.blocks.filter { it !is AppGrid || it.apps.isNotEmpty() })
         }
-        return copy(pages = pages).withoutEmptyPages(keep = editingPage)
+        return copy(pages = pages).withTidyFolders().withoutEmptyPages(keep = editingPage)
     }
 
     /** While editing, the page being edited is kept even if empty. */
@@ -292,12 +293,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         height <= pageCapacity + 0.5f || height <= before.contentHeight(page, columns, row) + 0.5f
     }
 
-    /** Puts a dragged app where it was dropped; false if it can't go there. */
+    /** Puts a dragged app where it was dropped (onto another: a folder); false if it can't go there. */
     fun moveApp(key: String, from: Slot, to: AppDrop): Boolean {
         var moved = false
-        edit { layout -> layout.withAppMoved(key, from, to, fits)?.also { moved = true }?.layout ?: layout }
+        edit { layout ->
+            val move = if (to is AppDrop.Into) {
+                layout.withAppInto(key, from, to, folderName(key, layout.appAt(to.at)))
+            } else {
+                layout.withAppMoved(key, from, to, fits)
+            }
+            move?.also { moved = true }?.layout ?: layout
+        }
         return moved
     }
+
+    /** The name of a new folder: the kind of its two apps when they are alike. */
+    private fun folderName(a: String, b: String?): String {
+        val all = apps.apps.value
+        val first = all.firstOrNull { it.key == a }?.category
+        val second = all.firstOrNull { it.key == b }?.category
+        return if (first != null && first == second && first != AppCategory.Other) first.title.substringBefore(" e ") else "Pasta"
+    }
+
+    fun renameFolder(key: String, name: String) = edit { it.withFolderName(key, name.take(40)) }
+
+    /** The folder taken apart, its apps put back on the home screen. */
+    fun undoFolder(key: String) = edit { it.withFolderUndone(key, fits) }
+
+    fun takeOutOfFolder(slot: Slot.Folder) = edit { it.withAppOutOfFolder(slot, fits) }
 
     /** Puts a dragged widget where it was dropped; the row it ended in, or null. */
     fun moveWidget(item: Long, to: BlockDrop): Long? {

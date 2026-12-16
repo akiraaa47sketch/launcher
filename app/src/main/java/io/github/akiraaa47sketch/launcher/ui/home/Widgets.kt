@@ -7,7 +7,9 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -49,6 +51,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -92,10 +98,9 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.googleLens
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.googleMic
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.note
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.output
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pause
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.phone
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pin
-import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.play
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.playPause
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.shuffle
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.skipNext
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.skipPrevious
@@ -401,19 +406,70 @@ private const val SKIP_WINDOW_MS = 6_000L
 
 /** How the song on the card changes: from the side of the skip button pressed, or in place. */
 private fun trackChange(direction: Int): ContentTransform {
-    val slide = spring(dampingRatio = 0.84f, stiffness = 340f, visibilityThreshold = IntOffset.VisibilityThreshold)
+    val slide = spring(dampingRatio = 1f, stiffness = 240f, visibilityThreshold = IntOffset.VisibilityThreshold)
+    val grow = spring(dampingRatio = 1f, stiffness = 240f, visibilityThreshold = 0.001f)
     val enter = if (direction == 0) {
-        fadeIn(tween(320, delayMillis = 60)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 300f), initialScale = 0.94f)
+        fadeIn(tween(360, delayMillis = 80, easing = LinearOutSlowInEasing)) + scaleIn(grow, initialScale = 0.95f)
     } else {
-        slideInHorizontally(slide) { w -> direction * w / 3 } + fadeIn(tween(260, delayMillis = 50))
+        slideInHorizontally(slide) { w -> direction * w / 4 } +
+            fadeIn(tween(320, delayMillis = 70, easing = LinearOutSlowInEasing)) +
+            scaleIn(grow, initialScale = 0.96f)
     }
     val exit = if (direction == 0) {
-        fadeOut(tween(200)) + scaleOut(tween(220), targetScale = 1.04f)
+        fadeOut(tween(180, easing = FastOutLinearInEasing)) + scaleOut(tween(240), targetScale = 1.03f)
     } else {
-        slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { w -> -direction * w / 3 } +
-            fadeOut(tween(150)) + scaleOut(tween(260), targetScale = 0.92f)
+        slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { w -> -direction * w / 4 } +
+            fadeOut(tween(170, easing = FastOutLinearInEasing)) + scaleOut(tween(300), targetScale = 0.96f)
     }
     return ContentTransform(enter, exit, sizeTransform = SizeTransform(clip = false))
+}
+
+/** A pause shorter than this isn't shown: it is the player going to the next song. */
+private const val PAUSE_SETTLE_MS = 350L
+
+/** How long ▶ / ⏸ shows what was tapped while the player hasn't answered yet. */
+private const val TAP_WAIT_MS = 2_500L
+
+/** A new song waits this long for the rest of its details: some players send them in parts. */
+private const val TRACK_SETTLE_MS = 90L
+
+/**
+ * What the play button shows. It changes at once when tapped, without waiting for
+ * the player; and a pause too short to be one (between two songs) doesn't show.
+ */
+@Stable
+private class ShownPlaying(private val asked: MutableState<Boolean?>, private val shown: MutableState<Boolean>) {
+    val playing: Boolean get() = asked.value ?: shown.value
+
+    fun tapped() {
+        asked.value = !playing
+    }
+}
+
+@Composable
+private fun rememberShownPlaying(playing: Boolean): ShownPlaying {
+    val asked = remember { mutableStateOf<Boolean?>(null) }
+    val shown = remember { mutableStateOf(playing) }
+    val want = asked.value
+    LaunchedEffect(playing, want) {
+        when {
+            want != null && want != playing -> {
+                shown.value = want
+                delay(TAP_WAIT_MS)
+                asked.value = null
+            }
+            want != null -> {
+                shown.value = want
+                asked.value = null
+            }
+            playing -> shown.value = true
+            else -> {
+                delay(PAUSE_SETTLE_MS)
+                shown.value = false
+            }
+        }
+    }
+    return remember { ShownPlaying(asked, shown) }
 }
 
 @Composable
@@ -432,29 +488,43 @@ fun MediaWidget(
 ) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
-    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    // The progress is worked out while drawing, so that the bar moving redraws the bar
+    // alone: half a pixel at a time while the song plays, sliding to a new place
+    // (another song, a jump in the song) instead of leaping there.
+    val current by rememberUpdatedState(media)
+    val live by rememberUpdatedState(liveProgress)
+    fun progressAt(now: Long): Float {
+        val s = current
+        return when {
+            s.duration <= 0 -> 0f
+            live -> (s.positionAt(now).toFloat() / s.duration).coerceIn(0f, 1f)
+            else -> s.progress
+        }
+    }
+    val tick = remember { mutableLongStateOf(0L) }
+    val barWidth = remember { floatArrayOf(0f) }
+    val drawn = remember { floatArrayOf(-1f) }
+    val lag = remember { Animatable(0f) }
     if (liveProgress) {
-        LaunchedEffect(media.isPlaying, media.updatedAt) {
-            while (media.isPlaying) {
-                now = SystemClock.elapsedRealtime()
-                delay(500)
+        LaunchedEffect(media.isPlaying, media.duration, media.speed) {
+            if (!media.isPlaying || media.duration <= 0) return@LaunchedEffect
+            while (true) {
+                val pixels = barWidth[0].coerceAtLeast(1f) * 2f
+                delay((media.duration / (pixels * media.speed)).toLong().coerceIn(16L, 500L))
+                tick.longValue++
             }
         }
     }
-    val progress = when {
-        media.duration <= 0 -> 0f
-        liveProgress -> (media.positionAt(now).toFloat() / media.duration).coerceIn(0f, 1f)
-        else -> media.progress
-    }
-    // small steps are drawn as they come; a jump (another song, going back) slides there
-    val shownProgress = remember { Animatable(progress) }
-    val slideUntil = remember { longArrayOf(0L) }
-    LaunchedEffect(progress) {
-        val t = SystemClock.uptimeMillis()
-        if (abs(progress - shownProgress.value) > 0.08f) slideUntil[0] = t + 450
-        val left = slideUntil[0] - t
-        if (left > 16) shownProgress.animateTo(progress, tween(left.toInt(), easing = FastOutSlowInEasing))
-        else shownProgress.snapTo(progress)
+    LaunchedEffect(media.position, media.updatedAt, media.duration, media.isPlaying, liveProgress) {
+        val from = drawn[0]
+        if (from < 0f) return@LaunchedEffect
+        val gap = from - progressAt(SystemClock.elapsedRealtime())
+        if (abs(gap) < 0.002f) {
+            lag.snapTo(0f)
+            return@LaunchedEffect
+        }
+        lag.snapTo(gap)
+        lag.animateTo(0f, tween(if (abs(gap) > 0.05f) 520 else 260, easing = FastOutSlowInEasing))
     }
     val title: String
     val subtitle: String
@@ -482,6 +552,13 @@ fun MediaWidget(
         else -> "idle|${media.packageName}"
     }
     val track = Track(trackId, title, subtitle, media.art, media.remembered)
+    var shownTrack by remember { mutableStateOf(track) }
+    LaunchedEffect(track) {
+        if (track.id != shownTrack.id) delay(TRACK_SETTLE_MS)
+        shownTrack = track
+    }
+    val playButton = rememberShownPlaying(media.isPlaying)
+    val playing = playButton.playing
     // the last skip button pressed and when (-1 previous, +1 next)
     val skip = remember { longArrayOf(0L, 0L) }
     val scope = rememberCoroutineScope()
@@ -497,9 +574,9 @@ fun MediaWidget(
         }
     }
     // the cover gets a little smaller while the song is paused
-    val artScale by animateFloatAsState(
-        if (media.active && !media.isPlaying) 0.9f else 1f,
-        spring(dampingRatio = 0.55f, stiffness = 300f),
+    val artScale = animateFloatAsState(
+        if (media.active && !playing) 0.9f else 1f,
+        spring(dampingRatio = 0.68f, stiffness = 230f),
         label = "art",
     )
     val corner = cornerRadius(m.s(26f))
@@ -510,7 +587,7 @@ fun MediaWidget(
     ) {
         // cover, title and artist: they slide away when the song changes
         AnimatedContent(
-            targetState = track,
+            targetState = shownTrack,
             contentKey = { it.id },
             modifier = Modifier
                 .matchParentSize()
@@ -528,17 +605,22 @@ fun MediaWidget(
                         .padding(start = m.s(20.8f), top = m.y(22f))
                         .size(m.s(70.4f))
                         .graphicsLayer {
-                            scaleX = artScale
-                            scaleY = artScale
+                            scaleX = artScale.value
+                            scaleY = artScale.value
                         }
                         .clip(RoundedCornerShape(m.s(9f)))
                         .background(Brush.linearGradient(theme.albumPlaceholder)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (t.art != null) {
-                        Image(t.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = artAlpha)
-                    } else {
-                        Glyph(Modifier.size(m.s(30f))) { note(theme.lavender.copy(alpha = 0.75f)) }
+                    // a cover that comes after the song's name fades in
+                    Crossfade(t.art, Modifier.fillMaxSize(), tween(360), label = "cover") { art ->
+                        if (art != null) {
+                            Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = artAlpha)
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Glyph(Modifier.size(m.s(30f))) { note(theme.lavender.copy(alpha = 0.75f)) }
+                            }
+                        }
                     }
                 }
                 TextAt(
@@ -576,11 +658,15 @@ fun MediaWidget(
             Modifier
                 .padding(start = m.s(20.8f), end = m.s(15.8f), top = m.y(96.6f))
                 .fillMaxWidth()
-                .height(m.s(2.6f)),
+                .height(m.s(2.6f))
+                .graphicsLayer { },
         ) {
+            tick.longValue
+            barWidth[0] = size.width
+            val shown = (progressAt(SystemClock.elapsedRealtime()) + lag.value).coerceIn(0f, 1f)
+            drawn[0] = shown
             val h = size.height
             drawLine(theme.track, Offset(h / 2, h / 2), Offset(size.width - h / 2, h / 2), h, StrokeCap.Round)
-            val shown = shownProgress.value
             if (shown > 0f) {
                 val end = (size.width - h) * shown + h / 2
                 drawLine(
@@ -608,26 +694,22 @@ fun MediaWidget(
             Modifier
                 .offset(x = m.x(123f) - playSize / 2, y = controlsTop - playSize / 2)
                 .size(playSize)
-                .semantics { contentDescription = if (media.isPlaying) "Pausar" else "Tocar" }
-                .pressable(pressedScale = 0.85f, bounce = true, onClick = onPlayPause)
+                .semantics { contentDescription = if (playing) "Pausar" else "Tocar" }
+                .pressable(pressedScale = 0.85f, bounce = true) {
+                    playButton.tapped()
+                    onPlayPause()
+                }
                 .clip(CircleShape)
                 .background(Brush.verticalGradient(theme.playButton)),
             contentAlignment = Alignment.Center,
         ) {
             // play and pause turn into each other
-            AnimatedContent(
-                targetState = media.isPlaying,
-                transitionSpec = {
-                    (scaleIn(spring(dampingRatio = 0.5f, stiffness = 600f), initialScale = 0.3f) + fadeIn(tween(120))) togetherWith
-                        (scaleOut(tween(120), targetScale = 0.3f) + fadeOut(tween(100))) using SizeTransform(clip = false)
-                },
-                contentAlignment = Alignment.Center,
+            val morph = animateFloatAsState(
+                if (playing) 1f else 0f,
+                spring(dampingRatio = 0.74f, stiffness = 420f),
                 label = "playPause",
-            ) { playing ->
-                Glyph(Modifier.size(playSize * 0.5f)) {
-                    if (playing) pause(theme.playIcon) else play(theme.playIcon)
-                }
-            }
+            )
+            Glyph(Modifier.size(playSize * 0.5f)) { playPause(theme.playIcon, morph.value) }
         }
         ControlButton(
             m.x(170f), controlsTop, m.s(14f), "Próxima",

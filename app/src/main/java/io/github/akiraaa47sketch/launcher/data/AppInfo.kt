@@ -23,6 +23,12 @@ data class AppInfo(
     /** The drawer button, which the home screen shows and moves like an app. */
     val isDrawerButton: Boolean get() = key == DRAWER_KEY
 
+    /** A folder of the home screen, shown and moved like an app (see [Folder]). */
+    val isFolder: Boolean get() = isFolderKey(key)
+
+    /** An app that can be opened (not the drawer button or a folder). */
+    val isApp: Boolean get() = !isDrawerButton && !isFolder
+
     companion object {
         /** What the home screen knows of the drawer button. */
         val DrawerButton = AppInfo(
@@ -30,6 +36,14 @@ data class AppInfo(
             component = ComponentName("io.github.akiraaa47sketch.launcher", "drawer"),
             user = null,
             label = "Apps",
+        )
+
+        /** What the home screen knows of a folder: its key and its name. */
+        fun folder(key: String, name: String) = AppInfo(
+            key = key,
+            component = ComponentName("io.github.akiraaa47sketch.launcher", "folder"),
+            user = null,
+            label = name,
         )
     }
 }
@@ -39,5 +53,8 @@ sealed interface Slot {
     /** Place [index] of the grid [block] on [page]; [fixed] grids keep empty places. */
     data class Grid(val page: Int, val block: Long, val index: Int, val fixed: Boolean) : Slot
     data class Dock(val index: Int) : Slot
+
+    /** Place [index] of the folder [folder] (its key). */
+    data class Folder(val folder: String, val index: Int) : Slot
     data object Drawer : Slot
 }

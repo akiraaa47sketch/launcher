@@ -28,6 +28,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.akiraaa47sketch.launcher.data.IslandTap
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
 import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.island.ActionTone
@@ -40,6 +41,7 @@ import io.github.akiraaa47sketch.launcher.island.LiveAction
 import io.github.akiraaa47sketch.launcher.island.LiveKind
 import io.github.akiraaa47sketch.launcher.island.LiveNote
 import io.github.akiraaa47sketch.launcher.island.LiveNotifications
+import io.github.akiraaa47sketch.launcher.island.Notice
 import io.github.akiraaa47sketch.launcher.island.RingerMode
 import io.github.akiraaa47sketch.launcher.ui.island.IslandGeometry
 import io.github.akiraaa47sketch.launcher.ui.island.IslandSizes
@@ -60,6 +62,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.AudioDeviceInfoBuilder
 import java.time.Duration
+import kotlin.math.roundToInt
 
 /**
  * The island over the other apps (the accessibility service's window). On Android 15,
@@ -146,6 +149,18 @@ class IslandServiceTest {
         return picture
     }
 
+    /** A finger put on [view] and lifted. */
+    private fun tap(view: View) {
+        val t = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 10f, 10f, 0))
+        view.dispatchTouchEvent(MotionEvent.obtain(t, t + 60, MotionEvent.ACTION_UP, 10f, 10f, 0))
+        idle()
+    }
+
+    private fun activity(action: String) = PendingIntent.getActivity(
+        context, action.hashCode(), Intent(action, Uri.parse("test://$action")), PendingIntent.FLAG_IMMUTABLE,
+    )
+
     private fun screenWidth() = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.width()
 
     private fun has(flags: Int, flag: Int) = flags and flag != 0
@@ -167,7 +182,7 @@ class IslandServiceTest {
         assertEquals(0, params.y)
         val view = island.overlayView!!
         val sizes = IslandSizes(island.islandGeometry, density)
-        assertEquals(sizes.window(176 * density, sizes.height, settled = true), IntSize(view.width, view.height))
+        assertEquals(sizes.window(sizes.height, settled = true), IntSize(view.width, view.height))
         // black around the camera, nothing above the island
         val picture = picture(view, "island_window_camera")
         assertTrue(sizes.top > 4)
@@ -204,20 +219,37 @@ class IslandServiceTest {
         assertEquals(0, params.fitInsetsTypes)
         idle(1500)
         assertTrue(view.isAttachedToWindow)
-        // settled, the window is just the island: a touch next to it reaches the app
+        // settled: the window is as wide as the island ever gets, so that the island never
+        // moves sideways, and as tall as the island; it takes no touches...
         val sizes = IslandSizes(island.islandGeometry, density)
-        assertEquals(sizes.window(176 * density, sizes.height, settled = true), IntSize(params.width, params.height))
+        assertEquals(sizes.window(sizes.height, settled = true), IntSize(params.width, params.height))
+        assertEquals(sizes.windowWidth, params.width)
+        assertTrue(has(params.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE))
+        // ...the window over the island takes them, just its size: a touch next to it reaches the app
+        val pad = island.touchParams!!
+        assertEquals(IntSize((176 * density).roundToInt(), sizes.height.roundToInt()), IntSize(pad.width, pad.height))
+        assertEquals(sizes.top.roundToInt(), pad.y)
+        assertEquals(params.x, pad.x)
+        assertFalse(has(pad.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE))
         val small = picture(view, "island_window_music")
         assertTrue(Color.alpha(small.getPixel(view.width / 2, view.height / 2)) > 240)
-        // round ends
+        // round ends, and nothing beside the island
+        val left = (view.width - (176 * density).roundToInt()) / 2
+        assertEquals(0, Color.alpha(small.getPixel(left + 1, sizes.top.roundToInt() + 1)))
         assertEquals(0, Color.alpha(small.getPixel(0, 0)))
 
-        // opened, the window grows; a touch outside closes it
-        island.expand(Live.Music(song))
+        // a tap opens the island (not the player), and the window grows; a touch outside closes it
+        tap(island.touchView!!)
         assertEquals(IslandShow.Expanded(Live.Music(song)), island.show)
+        assertNull(shadowOf(context as Application).nextStartedActivity)
         assertTrue(has(params.flags, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH))
+        assertFalse(has(params.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE))
+        // the open island takes its own touches
+        assertTrue(has(island.touchParams!!.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE))
         idle(1500)
-        assertEquals(sizes.window(sizes.wide, 188 * density, settled = true), IntSize(view.width, view.height))
+        assertEquals(sizes.window(188 * density, settled = true), IntSize(view.width, view.height))
+        // as wide as before: opening and closing don't move it sideways
+        assertEquals(sizes.windowWidth, view.width)
         picture(view, "island_window_open")
         view.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, 0f, 0f, 0))
         assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
@@ -286,7 +318,7 @@ class IslandServiceTest {
         assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
 
         // turned off in the settings
-        save(LauncherSettings(islandAlerts = false))
+        save(LauncherSettings(islandCharging = false, islandRinger = false, islandHeadphones = false))
         idle()
         send(Intent(Intent.ACTION_POWER_CONNECTED))
         ringer(AudioManager.RINGER_MODE_NORMAL)
@@ -340,9 +372,6 @@ class IslandServiceTest {
     @Test
     fun callsComeFirstAndATapOpensTheirApp() {
         val island = startIsland()
-        fun activity(action: String) = PendingIntent.getActivity(
-            context, action.hashCode(), Intent(action, Uri.parse("test://$action")), PendingIntent.FLAG_IMMUTABLE,
-        )
         val timer = LiveNote(
             key = "0|clock|1",
             packageName = "com.google.android.deskclock",
@@ -419,6 +448,101 @@ class IslandServiceTest {
         assertEquals(IslandShow.Hidden, island.show)
         // back home: the music again
         island.foregroundChanged(context.packageName)
+        assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
+    }
+
+    @Test
+    fun aTapOpensTheIslandOrTheAppAsTheSettingsSay() {
+        val island = startIsland()
+        val timer = LiveNote(
+            key = "0|clock|1",
+            packageName = "com.google.android.deskclock",
+            kind = LiveKind.Timer,
+            title = "Macarrão",
+            clock = System.currentTimeMillis() + 245_000,
+            open = activity("timer"),
+        )
+        island.notesChanged(listOf(timer))
+        idle(1500)
+        // as it comes: a tap opens the island
+        tap(island.touchView!!)
+        assertEquals(IslandShow.Expanded(Live.Note(timer)), island.show)
+        assertNull(shadowOf(context as Application).nextStartedActivity)
+        // holding it or swiping it up says the same
+        island.collapse()
+        assertEquals(IslandShow.Compact(Live.Note(timer)), island.show)
+
+        // "Abrir o app" in the settings: a tap opens the clock, the island stays small
+        save(LauncherSettings(islandTap = IslandTap.OpenApp))
+        idle(1500)
+        tap(island.touchView!!)
+        assertEquals("timer", shadowOf(context as Application).nextStartedActivity.action)
+        assertEquals(IslandShow.Compact(Live.Note(timer)), island.show)
+    }
+
+    @Test
+    fun notificationsComeIntoTheIslandToReadAndAnswer() {
+        val island = startIsland()
+        island.mediaChanged(song)
+        idle(1500)
+        val small = island.overlayView!!.height
+        val message = Notice(
+            key = "0|com.whatsapp|7",
+            packageName = "com.whatsapp",
+            app = "WhatsApp",
+            title = "Ana",
+            text = "Chego em 10 minutos",
+            actions = listOf(LiveAction("Marcar como lida", ActionTone.Plain, activity("read"))),
+            open = activity("chat"),
+            serial = 1,
+        )
+        island.noticeChanged(message)
+        assertEquals(IslandShow.Banner(message), island.show)
+        idle(1500)
+        picture(island.overlayView!!, "island_window_notice")
+
+        // a tap opens it to read, over the music; the window grows and a touch outside closes it
+        tap(island.touchView!!)
+        assertEquals(IslandShow.Banner(message, open = true), island.show)
+        val params = island.windowParams!!
+        assertTrue(has(params.flags, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH))
+        idle(1500)
+        val view = island.overlayView!!
+        assertTrue(view.height > small)
+        picture(view, "island_window_notice_open")
+        // it stays open while it is read
+        idle(IslandRules.NOTICE_MS + 1000)
+        assertEquals(IslandShow.Banner(message, open = true), island.show)
+        // a button of the notification: it does what it says, and the music comes back
+        island.noticeAction(message, message.actions[0])
+        assertEquals("read", shadowOf(context as Application).nextStartedActivity.action)
+        assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
+
+        // left alone, it goes after a moment
+        island.noticeChanged(message.copy(serial = 2))
+        assertTrue(island.show is IslandShow.Banner)
+        idle(LauncherSettings().islandNoticeSeconds * 1000L + 100)
+        assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
+        // the same one again isn't news
+        island.noticeChanged(message.copy(serial = 2))
+        assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
+        // a tap on the small one opens the chat, with "Abrir o app" in the settings
+        save(LauncherSettings(islandTap = IslandTap.OpenApp))
+        idle()
+        island.noticeChanged(message.copy(serial = 3))
+        island.tap(island.show)
+        assertEquals("chat", shadowOf(context as Application).nextStartedActivity.action)
+        assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
+
+        // the app in front shows its own
+        island.foregroundChanged("com.whatsapp")
+        island.noticeChanged(message.copy(serial = 4))
+        assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
+        island.foregroundChanged(context.packageName)
+        // turned off in the island's settings: they stay in the notifications
+        save(LauncherSettings(islandNotices = false))
+        idle()
+        island.noticeChanged(message.copy(serial = 5))
         assertEquals(IslandShow.Compact(Live.Music(song)), island.show)
     }
 

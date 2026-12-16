@@ -61,6 +61,28 @@ enum class VolumeSide(val title: String) {
     Right("Direita"),
 }
 
+/** What a tap on the small island does. */
+enum class IslandTap(val title: String) {
+    /** Opens the island, with the controls (like holding it). */
+    Expand("Abre a ilha"),
+    /** Opens the app (the player, the call, the timer). */
+    OpenApp("Abre o app"),
+}
+
+/** The colour of the island's music bars and outline. */
+enum class IslandColor(val title: String) {
+    Cover("Da capa"),
+    Theme("Do tema"),
+    White("Branco"),
+}
+
+/** The marks on the apps that have notifications. */
+enum class BadgeStyle(val title: String) {
+    Off("Desligadas"),
+    Dot("Bolinha"),
+    Count("Número"),
+}
+
 /** Everything the user can change in the look of the launcher. */
 @Immutable
 data class LauncherSettings(
@@ -88,9 +110,34 @@ data class LauncherSettings(
     val islandMusic: Boolean = true,
     /** Calls, timers and directions, in the island. */
     val islandLive: Boolean = true,
-    /** Charging, silent mode and headphones, for a moment. */
-    val islandAlerts: Boolean = true,
+    /** The charger, for a moment. */
+    val islandCharging: Boolean = true,
+    /** Silent mode, vibrate and sound, for a moment. */
+    val islandRinger: Boolean = true,
+    /** Headphones that come in, for a moment. */
+    val islandHeadphones: Boolean = true,
+    /** The notifications that come, in the island, to read and answer. */
+    val islandNotices: Boolean = true,
+    /** How long a notification stays in the island (3, 5 or 8 s). */
+    val islandNoticeSeconds: Int = 5,
+    /** What the notifications say, also with the phone locked. */
+    val islandNoticeLocked: Boolean = false,
+    val islandTap: IslandTap = IslandTap.Expand,
+    val islandColor: IslandColor = IslandColor.Cover,
+    /** A thin line of colour around the island. */
+    val islandGlow: Boolean = false,
+    /** A little vibration when the island opens. */
+    val islandHaptics: Boolean = true,
+    /** The marks on the apps with notifications. */
+    val badges: BadgeStyle = BadgeStyle.Dot,
+    /** The icons in one colour, the launcher's (like Android's themed icons). */
+    val themedIcons: Boolean = false,
+    /** Themed icons also for the apps that have none of their own (made from their icon). */
+    val themedAll: Boolean = true,
 ) {
+    /** Any alert of the island (charger, ringer, headphones). */
+    val islandAlerts: Boolean get() = islandCharging || islandRinger || islandHeadphones
+
     val iconScale: Float get() = 0.8f + 0.4f * iconSize
 
     fun toJson(): String = JSONObject().apply {
@@ -116,7 +163,19 @@ data class LauncherSettings(
         put("island", island)
         put("islandMusic", islandMusic)
         put("islandLive", islandLive)
-        put("islandAlerts", islandAlerts)
+        put("islandCharging", islandCharging)
+        put("islandRinger", islandRinger)
+        put("islandHeadphones", islandHeadphones)
+        put("islandNotices", islandNotices)
+        put("islandNoticeSeconds", islandNoticeSeconds)
+        put("islandNoticeLocked", islandNoticeLocked)
+        put("islandTap", islandTap.name)
+        put("islandColor", islandColor.name)
+        put("islandGlow", islandGlow)
+        put("islandHaptics", islandHaptics)
+        put("badges", badges.name)
+        put("themedIcons", themedIcons)
+        put("themedAll", themedAll)
     }.toString()
 
     companion object {
@@ -151,7 +210,20 @@ data class LauncherSettings(
                     island = o.optBoolean("island", d.island),
                     islandMusic = o.optBoolean("islandMusic", d.islandMusic),
                     islandLive = o.optBoolean("islandLive", d.islandLive),
-                    islandAlerts = o.optBoolean("islandAlerts", d.islandAlerts),
+                    // the three alerts were one switch before
+                    islandCharging = o.optBoolean("islandCharging", o.optBoolean("islandAlerts", d.islandCharging)),
+                    islandRinger = o.optBoolean("islandRinger", o.optBoolean("islandAlerts", d.islandRinger)),
+                    islandHeadphones = o.optBoolean("islandHeadphones", o.optBoolean("islandAlerts", d.islandHeadphones)),
+                    islandNotices = o.optBoolean("islandNotices", d.islandNotices),
+                    islandNoticeSeconds = o.optInt("islandNoticeSeconds", d.islandNoticeSeconds).coerceIn(2, 15),
+                    islandNoticeLocked = o.optBoolean("islandNoticeLocked", d.islandNoticeLocked),
+                    islandTap = runCatching { IslandTap.valueOf(o.optString("islandTap")) }.getOrDefault(d.islandTap),
+                    islandColor = runCatching { IslandColor.valueOf(o.optString("islandColor")) }.getOrDefault(d.islandColor),
+                    islandGlow = o.optBoolean("islandGlow", d.islandGlow),
+                    islandHaptics = o.optBoolean("islandHaptics", d.islandHaptics),
+                    badges = runCatching { BadgeStyle.valueOf(o.optString("badges")) }.getOrDefault(d.badges),
+                    themedIcons = o.optBoolean("themedIcons", d.themedIcons),
+                    themedAll = o.optBoolean("themedAll", d.themedAll),
                 )
             }.getOrDefault(LauncherSettings())
         }

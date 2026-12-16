@@ -22,9 +22,12 @@ import android.view.accessibility.AccessibilityEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.MainActivity
 import io.github.akiraaa47sketch.launcher.data.LauncherSettings
@@ -36,8 +39,14 @@ import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBar
 import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBarMetrics
+import io.github.akiraaa47sketch.launcher.ui.volume.VolumePanelState
 import io.github.akiraaa47sketch.launcher.util.ComposeOverlay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlin.math.roundToInt
 
@@ -277,34 +286,42 @@ class VolumeKeyService : AccessibilityService() {
         val view: View get() = window.view
         val added: Boolean get() = window.added
 
+        /** The panel of the other volumes: the window grows for it while it is open. */
+        val panel = VolumePanelState()
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
         init {
             val volume = VolumeControl(context)
             val main = Handler(Looper.getMainLooper())
             // room around the bar for its shadow and for stretching
             val room = 18.dp
-            val density = context.resources.displayMetrics.density
+            val metrics = context.resources.displayMetrics
+            val density = metrics.density
             val screenHeight = if (Build.VERSION.SDK_INT >= 30) {
                 context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.height()
             } else {
-                context.resources.displayMetrics.heightPixels
+                metrics.heightPixels
             }
-            val roomPx = (room.value * density).roundToInt()
+            val screenWidth = (context.resources.configuration.screenWidthDp).dp
+            fun px(dp: Dp) = (dp.value * density).roundToInt()
+            val narrow = px(VolumeBarMetrics.Margin + VolumeBarMetrics.Width + room)
+            val wide = px(VolumeBarMetrics.Margin + VolumeBarMetrics.fullWidth(screenWidth) + room)
+            val roomPx = px(room)
             val params = WindowManager.LayoutParams(
-                ((VolumeBarMetrics.Margin + VolumeBarMetrics.Width + room).value * density).roundToInt(),
-                (VolumeBarMetrics.Height.value * density).roundToInt() + 2 * roomPx,
+                narrow,
+                px(VolumeBarMetrics.Height2) + 2 * roomPx,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                FLAGS,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or (if (left) Gravity.START else Gravity.END)
                 y = (screenHeight * VolumeBarMetrics.Top).roundToInt() - roomPx
                 title = "Volume"
             }
-            window = ComposeOverlay(context, params) {
+            window = ComposeOverlay(context, params, onOutside = { panel.expanded = false }) {
                 CompositionLocalProvider(LocalTheme provides theme) {
                     Box(Modifier.fillMaxSize()) {
+                        val side = if (left) Alignment.TopStart else Alignment.TopEnd
                         VolumeBar(
                             events = events,
                             initialLevel = { start },
@@ -312,20 +329,42 @@ class VolumeKeyService : AccessibilityService() {
                             left = left,
                             glass = false,
                             modifier = Modifier
-                                .align(if (left) Alignment.TopStart else Alignment.TopEnd)
+                                .align(side)
                                 .padding(
                                     start = if (left) VolumeBarMetrics.Margin else 0.dp,
                                     end = if (left) 0.dp else VolumeBarMetrics.Margin,
                                     top = room,
-                                ),
+                                )
+                                // as big as it is, whatever the size of the window now
+                                .wrapContentSize(side, unbounded = true),
                             onHidden = { main.post(onHidden) },
+                            levels = volume,
+                            panel = panel,
                         )
+                    }
+                }
+            }
+            // open, the window takes the panel too and hears the touches around it (they close it)
+            scope.launch {
+                snapshotFlow { panel.expanded }.collect { open ->
+                    window.update {
+                        width = if (open) wide else narrow
+                        flags = if (open) FLAGS or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else FLAGS
                     }
                 }
             }
         }
 
-        fun remove() = window.remove()
+        fun remove() {
+            scope.cancel()
+            window.remove()
+        }
+
+        private companion object {
+            const val FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        }
     }
 
     companion object {

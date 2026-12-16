@@ -27,6 +27,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.github.akiraaa47sketch.launcher.data.BlockDrop
@@ -77,6 +78,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.akiraaa47sketch.launcher.LauncherViewModel
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.data.GlassHostView
+import io.github.akiraaa47sketch.launcher.data.IconTheme
 import io.github.akiraaa47sketch.launcher.data.LocalIconSource
 import io.github.akiraaa47sketch.launcher.data.Slot
 import io.github.akiraaa47sketch.launcher.data.WidgetItem
@@ -87,7 +89,13 @@ import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.glass.WallpaperBackdrop
+import io.github.akiraaa47sketch.launcher.island.LiveNotifications
+import io.github.akiraaa47sketch.launcher.ui.home.Badges
 import io.github.akiraaa47sketch.launcher.ui.home.EditActions
+import io.github.akiraaa47sketch.launcher.ui.home.FolderPopup
+import io.github.akiraaa47sketch.launcher.ui.home.LocalBadges
+import io.github.akiraaa47sketch.launcher.ui.home.LocalFolders
+import io.github.akiraaa47sketch.launcher.ui.home.OpenFolder
 import io.github.akiraaa47sketch.launcher.ui.home.EditState
 import io.github.akiraaa47sketch.launcher.ui.home.HomeActions
 import io.github.akiraaa47sketch.launcher.ui.home.HomeScreen
@@ -164,6 +172,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     drag.graphics = LocalGraphicsContext.current
     var pickFor by remember { mutableStateOf<Slot?>(null) }
     var menu by remember { mutableStateOf<AppMenu?>(null) }
+    var openFolder by remember { mutableStateOf<OpenFolder?>(null) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var edit by remember { mutableStateOf<EditState?>(null) }
     var noteFor by remember { mutableStateOf<Long?>(null) }
@@ -313,6 +322,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
             drag.session != null -> drag.cancel()
             sheet != null -> sheet = null
             menu != null -> menu = null
+            openFolder != null -> openFolder = null
             drawerOpen -> {
                 drawerOpen = false
                 pickFor = null
@@ -331,6 +341,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
             val closedSomething = closeOverlay()
             sheet = null
             menu = null
+            openFolder = null
             drawerOpen = false
             pickFor = null
             if (edit != null) finishEditing()
@@ -424,7 +435,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val actions = remember {
         object : HomeActions {
             override fun openApp(app: AppInfo, bounds: AndroidRect?) {
-                if (app.isDrawerButton) openDrawer() else launch(app, bounds)
+                when {
+                    app.isDrawerButton -> openDrawer()
+                    app.isFolder -> openFolder = OpenFolder(app.key, bounds?.toRect())
+                    else -> launch(app, bounds)
+                }
             }
 
             override fun appMenu(app: AppInfo?, slot: Slot) {
@@ -572,7 +587,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
         when (payload) {
             is DragPayload.App -> buildList {
                 if (payload.from !is Slot.Drawer) add(DropZone.Remove)
-                if (!payload.app.isDrawerButton && !vm.apps.isSystemApp(payload.app)) add(DropZone.Uninstall)
+                if (payload.app.isApp && !vm.apps.isSystemApp(payload.app)) add(DropZone.Uninstall)
             }
             else -> listOf(DropZone.Remove)
         }
@@ -581,9 +596,14 @@ fun LauncherRoot(vm: LauncherViewModel) {
         menu = null
         focusManager.clearFocus()
         when (payload) {
-            is DragPayload.App -> if (payload.from == Slot.Drawer) {
-                pickFor = null
-                drawerOpen = false
+            is DragPayload.App -> when (payload.from) {
+                Slot.Drawer -> {
+                    pickFor = null
+                    drawerOpen = false
+                }
+                // carried out of a folder: the folder closes
+                is Slot.Folder -> openFolder = null
+                else -> Unit
             }
             is DragPayload.Widget -> edit = EditState(payload.row, payload.item)
             is DragPayload.Block -> edit = EditState(payload.block)
@@ -686,9 +706,16 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val lastSheet = remember { arrayOfNulls<Sheet>(1) }
     if (sheet != null) lastSheet[0] = sheet
 
+    val badgeCounts by LiveNotifications.badges.collectAsStateWithLifecycle()
+    val badges = remember(badgeCounts, settings.badges) { Badges(badgeCounts, settings.badges) }
+    // the icons in the launcher's colour: other pictures, so every icon is loaded again
+    val iconTheme = IconTheme(settings.themedIcons, settings.themedAll, theme.themedIcon.toArgb())
+    vm.icons.theme = iconTheme
     CompositionLocalProvider(
         LocalIconSource provides vm.icons,
-        LocalIconVersion provides iconVersion,
+        LocalIconVersion provides iconVersion * 31 + iconTheme.hashCode(),
+        LocalFolders provides shownHome.layout.folders,
+        LocalBadges provides badges,
     ) {
         WallpaperBackdrop(
             sharp = wallpaper?.sharp,
@@ -773,6 +800,25 @@ fun LauncherRoot(vm: LauncherViewModel) {
                     }
                 }
 
+                FolderPopup(
+                    open = openFolder,
+                    model = shownHome,
+                    settings = settings,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
+                    onClose = {
+                        focusManager.clearFocus()
+                        openFolder = null
+                    },
+                    onApp = { app, bounds ->
+                        openFolder = null
+                        launch(app, bounds)
+                    },
+                    onAppMenu = { app, slot -> actions.appMenu(app, slot) },
+                    onRename = vm::renameFolder,
+                    drag = drag,
+                )
+
                 if (settings.showFps) {
                     FpsMeter(
                         Modifier
@@ -788,7 +834,21 @@ fun LauncherRoot(vm: LauncherViewModel) {
                     val app = current.app
                     if (app != null) AppSheetHeader(app, home.label(app)) else SheetTitle("Espaço livre")
                     when (val slot = current.slot) {
-                        is Slot.Grid, is Slot.Dock -> {
+                        is Slot.Grid, is Slot.Dock -> if (app?.isFolder == true) {
+                            SheetRow("Renomear pasta", { pencil(it) }) {
+                                menu = null
+                                openFolder = OpenFolder(app.key, rename = true)
+                            }
+                            SheetRow("Desfazer pasta", { swap(it) }) {
+                                menu = null
+                                vm.undoFolder(app.key)
+                            }
+                            SheetRow("Remover daqui", { close(it) }) {
+                                menu = null
+                                vm.place(slot, null)
+                                toast("Os apps continuam na gaveta")
+                            }
+                        } else {
                             SheetRow(if (app != null) "Trocar app" else "Escolher app", { swap(it) }) {
                                 menu = null
                                 pickFor = slot
@@ -808,6 +868,12 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 }
                             }
                         }
+                        is Slot.Folder -> {
+                            SheetRow("Tirar da pasta", { homeGlyph(it) }) {
+                                menu = null
+                                vm.takeOutOfFolder(slot)
+                            }
+                        }
                         Slot.Drawer -> if (app != null) {
                             SheetRow("Adicionar à tela inicial", { homeGlyph(it) }) {
                                 menu = null
@@ -815,7 +881,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             }
                         }
                     }
-                    if (app != null && !app.isDrawerButton) {
+                    if (app != null && app.isApp) {
                         SheetRow("Informações do app", { info(it) }) {
                             menu = null
                             vm.apps.openDetails(app)
@@ -853,7 +919,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             onSettings = { sheet = Sheet.Settings },
                         )
 
-                        Sheet.Appearance -> AppearanceContent(settings, vm::updateSettings)
+                        Sheet.Appearance -> AppearanceContent(settings, notificationAccess = media.hasAccess, update = vm::updateSettings)
 
                         Sheet.Wallpaper -> WallpaperContent(
                             source = remember(wallpaper, systemProblem) { vm.wallpapers.source },
@@ -911,6 +977,16 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             onDrawerButton = { vm.setDrawerButton(!home.layout.hasDrawerButton) },
                             volumeEverywhere = volumeEverywhere,
                             onVolumeEverywhere = { sheet = Sheet.Volume },
+                            onIsland = { sheet = Sheet.Island },
+                        )
+
+                        Sheet.Island -> IslandSettingsContent(
+                            settings = settings,
+                            update = vm::updateSettings,
+                            serviceOn = volumeEverywhere,
+                            notificationAccess = media.hasAccess,
+                            onService = { sheet = Sheet.Volume },
+                            onAccess = { sheet = Sheet.Music },
                         )
 
                         Sheet.Volume -> VolumeContent(
@@ -983,6 +1059,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                         onSet = vm.volume::set,
                         left = settings.volumeSide == VolumeSide.Left,
                         modifier = Modifier.fillMaxSize(),
+                        levels = vm.volume,
                     )
                 }
             }
@@ -1023,3 +1100,6 @@ private fun HostedWidget(vm: LauncherViewModel, item: WidgetItem.Hosted, modifie
         Box(modifier) { content() }
     }
 }
+
+/** A rectangle of the screen (window px) as Compose has them. */
+private fun AndroidRect.toRect() = androidx.compose.ui.geometry.Rect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())

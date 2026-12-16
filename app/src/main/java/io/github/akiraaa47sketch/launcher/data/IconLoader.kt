@@ -5,15 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.LruCache
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -32,14 +37,18 @@ interface IconSource {
 object EmptyIconSource : IconSource {
     override fun cached(key: String, sizePx: Int): ImageBitmap? = null
     override suspend fun load(key: String, sizePx: Int): ImageBitmap? = null
-    override suspend fun preload(keys: List<String>, sizePx: Int) = withContext(Dispatchers.Default) {
-        for (key in keys) {
-            if (cached(key, sizePx) == null) load(key, sizePx)?.prepareToDraw()
-            yield()
-        }
-    }
-
     override suspend fun loadLogo(packageName: String, sizePx: Int): ImageBitmap? = null
+}
+
+/**
+ * How the icons are drawn: as they are, or [on] in one [color] (ARGB) like
+ * Android's themed icons. Apps without a themed icon of their own get one made
+ * from their icon when [all] is on, else keep theirs.
+ */
+@Immutable
+data class IconTheme(val on: Boolean = false, val all: Boolean = true, val color: Int = 0) {
+    /** Told apart in the cache: icons of another theme are other pictures. */
+    val tag: String get() = if (on) "#t${if (all) 1 else 0}${Integer.toHexString(color)}" else ""
 }
 
 val LocalIconSource = staticCompositionLocalOf<IconSource> { EmptyIconSource }
@@ -55,23 +64,44 @@ class IconLoader(private val context: Context, private val apps: AppRepository) 
 
     fun clear() = cache.evictAll()
 
+    /** Themed icons or not (the icons of the other look are let go). */
+    @Volatile
+    var theme: IconTheme = IconTheme()
+        set(value) {
+            if (field == value) return
+            field = value
+            cache.evictAll()
+        }
+
     fun forget(packageName: String) {
         cache.snapshot().keys.filter { it.startsWith(packageName) || it.startsWith("pkg:$packageName@") }
             .forEach { cache.remove(it) }
     }
 
-    override fun cached(key: String, sizePx: Int): ImageBitmap? = cache.get("$key@$sizePx")
+    override fun cached(key: String, sizePx: Int): ImageBitmap? = cache.get("$key@$sizePx${theme.tag}")
 
     override suspend fun load(key: String, sizePx: Int): ImageBitmap? = withContext(Dispatchers.Default) {
-        cached(key, sizePx)?.let { return@withContext it }
+        val theme = theme
+        val cacheKey = "$key@$sizePx${theme.tag}"
+        cache.get(cacheKey)?.let { return@withContext it }
         val info = apps.activityInfo(key) ?: return@withContext null
         val density = context.resources.displayMetrics.densityDpi
         val drawable = runCatching {
             if (key.contains('#')) info.getBadgedIcon(density) else info.getIcon(density)
         }.getOrNull() ?: return@withContext null
-        val bitmap = runCatching { IconRenderer.render(drawable, sizePx).asImageBitmap() }.getOrNull()
-        if (bitmap != null) cache.put("$key@$sizePx", bitmap)
+        val bitmap = runCatching {
+            val themed = if (theme.on) IconRenderer.renderThemed(drawable, sizePx, theme.color, theme.all) else null
+            (themed ?: IconRenderer.render(drawable, sizePx)).asImageBitmap()
+        }.getOrNull()
+        if (bitmap != null) cache.put(cacheKey, bitmap)
         bitmap
+    }
+
+    override suspend fun preload(keys: List<String>, sizePx: Int) = withContext(Dispatchers.Default) {
+        for (key in keys) {
+            if (cached(key, sizePx) == null) load(key, sizePx)?.prepareToDraw()
+            yield()
+        }
     }
 
     override suspend fun loadLogo(packageName: String, sizePx: Int): ImageBitmap? =
@@ -124,6 +154,87 @@ object IconRenderer {
             drawable.draw(canvas)
         }
         return bitmap
+    }
+
+    /**
+     * The icon in one [color], like Android's themed icons: the app's own one-colour
+     * icon (Android 13 on) or, with [all], one made from its icon: what stands out
+     * from the icon's background keeps, the background goes. Null when the app has
+     * no one-colour icon and [all] is off.
+     */
+    fun renderThemed(drawable: Drawable, size: Int, color: Int, all: Boolean): Bitmap? {
+        val adaptive = drawable as? AdaptiveIconDrawable
+        val mono = if (Build.VERSION.SDK_INT >= 33) adaptive?.monochrome else null
+        if (mono != null) {
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val glyph = mono.mutate()
+            glyph.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+            drawFitted(Canvas(bitmap), glyph, size, fill = GLYPH_FILL)
+            return bitmap
+        }
+        if (!all) return null
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val foreground = adaptive?.foreground
+        val backLuma: Float?
+        if (foreground != null) {
+            drawFitted(canvas, foreground, size, fill = GLYPH_FILL)
+            backLuma = adaptive.background?.let(::plainLuma)
+        } else {
+            val inset = (size * (1f - LEGACY_FILL) / 2f).roundToInt()
+            drawable.setBounds(inset, inset, size - inset, size - inset)
+            drawable.draw(canvas)
+            backLuma = edgeLuma(bitmap, inset)
+        }
+        val pixels = IntArray(size * size)
+        bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
+        val rgb = color and 0xFFFFFF
+        val colorAlpha = Color.alpha(color) / 255f
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val a = Color.alpha(c)
+            if (a == 0) continue
+            // how much it stands out from the background (all of it, without one)
+            val strength = if (backLuma == null) 1f
+            else ((abs(luminance(c) - backLuma) - 0.06f) * 2.6f).coerceIn(0f, 1f)
+            val alpha = (a * strength * colorAlpha).roundToInt()
+            pixels[i] = (alpha shl 24) or rgb
+        }
+        bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
+        return bitmap
+    }
+
+    /** The mean brightness of a layer that covers it all (null if it is see-through). */
+    private fun plainLuma(drawable: Drawable): Float? {
+        val pixels = runCatching { sample(drawable, 24) }.getOrNull() ?: return null
+        var sum = 0f
+        var n = 0
+        for (c in pixels) {
+            if (Color.alpha(c) < 200) continue
+            sum += luminance(c)
+            n++
+        }
+        return if (n < pixels.size / 2) null else sum / n
+    }
+
+    /** The brightness of the edge of an icon drawn [inset] px inside the bitmap (null if its edge is see-through). */
+    private fun edgeLuma(bitmap: Bitmap, inset: Int): Float? {
+        val size = bitmap.width
+        val a = (inset + 2).coerceAtMost(size - 1)
+        val b = (size - inset - 3).coerceAtLeast(0)
+        if (b <= a) return null
+        var sum = 0f
+        var n = 0
+        var total = 0
+        for (i in a..b step 2) {
+            for (c in intArrayOf(bitmap.getPixel(i, a), bitmap.getPixel(i, b), bitmap.getPixel(a, i), bitmap.getPixel(b, i))) {
+                total++
+                if (Color.alpha(c) < 200) continue
+                sum += luminance(c)
+                n++
+            }
+        }
+        return if (n < total / 2) null else sum / n
     }
 
     /** Just the logo of an icon, as large as the box. */
@@ -179,6 +290,12 @@ object IconRenderer {
     }
 
     private const val LOGO_FILL = 0.86f
+
+    /** How much of the icon box a one-colour logo takes. */
+    private const val GLYPH_FILL = 0.62f
+
+    /** How much of the icon box an old icon (not adaptive) takes before it is made one-colour. */
+    private const val LEGACY_FILL = 0.8f
 
     private fun sample(drawable: Drawable, size: Int): IntArray {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

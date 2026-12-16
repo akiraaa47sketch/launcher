@@ -16,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -39,11 +40,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -51,6 +56,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -61,6 +68,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,11 +79,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -84,6 +97,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.akiraaa47sketch.launcher.data.IslandColor
 import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.island.IslandAlert
 import io.github.akiraaa47sketch.launcher.island.IslandRules
@@ -93,10 +107,14 @@ import io.github.akiraaa47sketch.launcher.island.LiveAction
 import io.github.akiraaa47sketch.launcher.island.LiveKind
 import io.github.akiraaa47sketch.launcher.island.LiveNote
 import io.github.akiraaa47sketch.launcher.island.ActionTone
+import io.github.akiraaa47sketch.launcher.island.Notice
 import io.github.akiraaa47sketch.launcher.island.RingerMode
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.arrowUp
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.battery
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.bell
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.chevronRight
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.close
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.handset
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.headphones
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.location
@@ -162,11 +180,27 @@ class IslandSizes(private val geometry: IslandGeometry, private val density: Flo
     /** The camera, from the middle of the island: what the small island keeps clear of. */
     val holeRadius: Float = geometry.hole / 2f
 
-    fun size(show: IslandShow): Size = when (show) {
+    /**
+     * The island's size when it shows [show].
+     *
+     * @param lines how many lines the text of an open notification takes (see [noticeLines]).
+     */
+    fun size(show: IslandShow, lines: Int = 0): Size = when (show) {
         IslandShow.Hidden -> Size(dot, dot)
         is IslandShow.Compact -> Size(min(compactWidth(show.live), wide), height)
         is IslandShow.Expanded -> Size(wide, expandedHeight(show.live))
         is IslandShow.Alert -> Size(min(alertWidth(show.alert), wide), height)
+        is IslandShow.Banner -> Size(wide, if (show.open) cardHeight(show.notice, lines) else dp(BANNER_HEIGHT))
+    }
+
+    /** Room for the text of an open notification, in px: the island less its sides. */
+    val noticeTextWidth: Float get() = wide - dp(2 * CARD_SIDE)
+
+    private fun cardHeight(notice: Notice, lines: Int): Float {
+        var h = CARD_TOP + CARD_HEADER + CARD_BOTTOM
+        if (lines > 0) h += CARD_GAP + lines * CARD_LINE
+        if (notice.actions.isNotEmpty() || notice.clearable) h += CARD_ROW_GAP + CARD_ROW
+        return dp(h)
     }
 
     private fun compactWidth(live: Live): Float = dp(
@@ -199,28 +233,97 @@ class IslandSizes(private val geometry: IslandGeometry, private val density: Flo
     fun corner(height: Float): Float = min(height / 2f, dp(42f))
 
     /**
-     * The window that holds the island at this size: with room for the bounce while it
-     * morphs, just the island once it has settled (so that a touch next to it reaches the
-     * app below).
+     * The width of the island's window: always the same, as wide as the island gets with
+     * room for its bounce. A window that changes width moves its picture sideways for a
+     * moment (the island would jump to one side as it closes).
      */
-    fun window(width: Float, height: Float, settled: Boolean = false): IntSize {
+    val windowWidth: Int = (wide + 2 * pad).roundToInt()
+
+    /**
+     * The window that holds the island at this height: with room below for the bounce
+     * while it morphs, just down to the island once it has settled.
+     */
+    fun window(height: Float, settled: Boolean = false): IntSize {
         val room = if (settled) 0f else pad
-        return IntSize((width + 2 * room).roundToInt(), (top + height + room).roundToInt())
+        return IntSize(windowWidth, (top + height + room).roundToInt())
+    }
+
+    companion object {
+        // an open notification, in dp: under the camera, the header, the text, the buttons
+        const val CARD_TOP = 30f
+        const val CARD_HEADER = 44f
+        const val CARD_GAP = 8f
+        const val CARD_LINE = 19.5f
+        const val CARD_ROW_GAP = 12f
+        const val CARD_ROW = 40f
+        const val CARD_BOTTOM = 14f
+        const val CARD_SIDE = 18f
+        const val CARD_MAX_LINES = 6
+        const val CARD_TEXT = 14.5f
+        const val BANNER_HEIGHT = 84f
     }
 }
 
 /** What the island does when it is touched. */
 interface IslandActions {
-    /** A tap: opens what the island shows (the player, the call, the timer…). */
+    /** A tap on the island, away from its buttons (the settings say what it does). */
+    fun tap(show: IslandShow) {}
+
+    /** Opens what the island shows in its app (the player, the call, the chat…). */
     fun open(show: IslandShow) {}
+
+    /** Opens the island big, with the controls. */
     fun expand(live: Live) {}
+
+    /** Opens the notification being told, to read and answer it. */
+    fun expandBanner() {}
+
+    /** Makes the island small again (a notification goes away). */
     fun collapse() {}
     fun playPause() {}
     fun next() {}
     fun previous() {}
     fun output() {}
     fun action(note: LiveNote, action: LiveAction) {}
+
+    /** A button of a notification that came (mark as read, like…). */
+    fun noticeAction(notice: Notice, action: LiveAction) {}
+
+    /** The user starts (true) or stops typing an answer: the keyboard comes or goes. */
+    fun replying(on: Boolean) {}
+    fun reply(notice: Notice, action: LiveAction, text: String) {}
+    fun clear(notice: Notice) {}
 }
+
+/** What a finger does on the island. */
+enum class IslandGesture { Tap, LongPress, SwipeDown, SwipeUp }
+
+/** What a gesture does to what the island shows (the same on the phone and in tests). */
+fun IslandActions.gesture(gesture: IslandGesture, show: IslandShow, haptic: () -> Unit = {}) {
+    when (gesture) {
+        IslandGesture.Tap -> tap(show)
+        IslandGesture.LongPress, IslandGesture.SwipeDown -> when {
+            show is IslandShow.Compact -> {
+                haptic()
+                expand(show.live)
+            }
+            show is IslandShow.Banner && !show.open -> {
+                haptic()
+                expandBanner()
+            }
+        }
+        IslandGesture.SwipeUp -> collapse()
+    }
+}
+
+/** How the island looks (the settings). */
+@Immutable
+data class IslandLook(
+    val color: IslandColor = IslandColor.Cover,
+    /** A thin line of colour around it. */
+    val glow: Boolean = false,
+    val haptics: Boolean = true,
+)
 
 /** The clock of the island's times (a fixed one in tests). */
 val LocalIslandClock = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
@@ -232,6 +335,7 @@ private val Green = Color(0xFF32D74B)
 private val Orange = Color(0xFFFF9F0A)
 private val Red = Color(0xFFFF453A)
 private val Faint = Color(0x2EFFFFFF)
+private val Blue = Color(0xFF0A84FF)
 private val Secondary = Color(0x99FFFFFF)
 
 /** Bars of the music move 25 times a second: enough for the eye, light on the battery. */
@@ -247,14 +351,35 @@ private class IslandShape(private val maxCorner: Float) : Shape {
 
 private enum class Gesture { Tap, LongPress, SwipeDown, SwipeUp, None }
 
+/** How many lines the text of a notification takes, open in the island (0: none). */
+@Composable
+internal fun noticeLines(notice: Notice?, sizes: IslandSizes): Int {
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val style = style(IslandSizes.CARD_TEXT.dp.textSize(), weight = FontWeight.Normal)
+        .copy(lineHeight = IslandSizes.CARD_LINE.dp.textSize())
+    val text = notice?.text.orEmpty()
+    val width = sizes.noticeTextWidth.roundToInt().coerceAtLeast(1)
+    return remember(text, width, style) {
+        if (text.isEmpty()) {
+            0
+        } else {
+            measurer.measure(text, style, constraints = Constraints(maxWidth = width), maxLines = IslandSizes.CARD_MAX_LINES).lineCount
+        }
+    }
+}
+
 /**
  * The island of the iPhone, around the front camera: black, small while it shows what
- * goes on (music, a call, a timer), big with the controls after a long press, wide for
- * a moment for an alert. It morphs between them with a spring and goes back into the
- * camera when there is nothing to show.
+ * goes on (music, a call, a timer), big with the controls when it is opened, wide for a
+ * moment for an alert or a notification. It morphs between them with a spring and goes
+ * back into the camera when there is nothing to show.
  *
- * It fills its window: [onWindow] asks for the window size the island needs, and
- * [onGone] says when it has gone back into the camera.
+ * It fills its window: [onWindow] asks for the window size the island needs, [onSettled]
+ * tells the island's size once it has stopped moving (null while it moves), and [onGone]
+ * says when it has gone back into the camera.
+ *
+ * @param pressed a finger is on the small island (it gives a little).
+ * @param replying the user is typing an answer to the open notification.
  */
 @Composable
 fun Island(
@@ -262,34 +387,49 @@ fun Island(
     geometry: IslandGeometry,
     actions: IslandActions,
     modifier: Modifier = Modifier,
+    look: IslandLook = IslandLook(),
+    pressed: Boolean = false,
+    replying: Boolean = false,
     onWindow: (IntSize) -> Unit = {},
+    onSettled: (IntSize?) -> Unit = {},
     onGone: () -> Unit = {},
 ) {
     val density = LocalDensity.current.density
     val sizes = remember(geometry, density) { IslandSizes(geometry, density) }
-    val target = sizes.size(show)
+    val lines = noticeLines((show as? IslandShow.Banner)?.notice, sizes)
+    val target = sizes.size(show, lines)
     val hidden = show == IslandShow.Hidden
     val width = remember { Animatable(sizes.dot) }
     val height = remember { Animatable(sizes.dot) }
     val shown = remember { Animatable(0f) }
     val currentOnWindow by rememberUpdatedState(onWindow)
+    val currentOnSettled by rememberUpdatedState(onSettled)
     val currentOnGone by rememberUpdatedState(onGone)
     val currentShow by rememberUpdatedState(show)
     val currentActions by rememberUpdatedState(actions)
+    val currentLook by rememberUpdatedState(look)
     val haptics = LocalHapticFeedback.current
+    val squeeze by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = 0.55f, stiffness = 900f), label = "press")
 
     LaunchedEffect(target, hidden) {
+        currentOnSettled(null)
         // the window first grows to hold the island as it is and as it will be
-        currentOnWindow(sizes.window(max(width.value, target.width), max(height.value, target.height)))
+        currentOnWindow(sizes.window(max(height.value, target.height)))
         coroutineScope {
             launch { width.animateTo(target.width, Morph) }
             launch { height.animateTo(target.height, Morph) }
             launch { shown.animateTo(if (hidden) 0f else 1f, if (hidden) tween(150, delayMillis = 150) else tween(90)) }
         }
-        if (hidden) currentOnGone() else currentOnWindow(sizes.window(target.width, target.height, settled = true))
+        if (hidden) {
+            currentOnGone()
+        } else {
+            currentOnWindow(sizes.window(target.height, settled = true))
+            currentOnSettled(IntSize(target.width.roundToInt(), target.height.roundToInt()))
+        }
     }
 
     val shape = remember(sizes) { IslandShape(sizes.corner(Float.MAX_VALUE)) }
+    val glow = if (look.glow) glowColor(show, look) else null
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -303,10 +443,13 @@ fun Island(
                 }
                 .graphicsLayer {
                     alpha = shown.value
+                    scaleX = squeeze
+                    scaleY = squeeze
                     this.shape = shape
                     clip = true
                 }
                 .background(Color.Black)
+                .then(if (glow != null) Modifier.border(1.5.dp, glow, shape) else Modifier)
                 .semantics { contentDescription = "Ilha: " + describe(show) }
                 .pointerInput(Unit) {
                     val swipe = 24.dp.toPx()
@@ -347,15 +490,17 @@ fun Island(
                             }
                             else -> early
                         }
-                        val now = currentShow
-                        when (gesture) {
-                            Gesture.Tap -> currentActions.open(now)
-                            Gesture.LongPress, Gesture.SwipeDown -> if (now is IslandShow.Compact) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                currentActions.expand(now.live)
+                        val islandGesture = when (gesture) {
+                            Gesture.Tap -> IslandGesture.Tap
+                            Gesture.LongPress -> IslandGesture.LongPress
+                            Gesture.SwipeDown -> IslandGesture.SwipeDown
+                            Gesture.SwipeUp -> IslandGesture.SwipeUp
+                            Gesture.None -> null
+                        }
+                        if (islandGesture != null) {
+                            currentActions.gesture(islandGesture, currentShow) {
+                                if (currentLook.haptics) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
-                            Gesture.SwipeUp -> currentActions.collapse()
-                            Gesture.None -> Unit
                         }
                     }
                 },
@@ -372,14 +517,46 @@ fun Island(
                 modifier = Modifier.fillMaxSize(),
                 label = "island",
             ) { state ->
-                val size = sizes.size(state)
+                val stateLines = noticeLines((state as? IslandShow.Banner)?.notice, sizes)
+                val size = sizes.size(state, stateLines)
                 val d = LocalDensity.current
                 Box(Modifier.requiredSize(with(d) { size.width.toDp() }, with(d) { size.height.toDp() })) {
-                    IslandContent(state, sizes, actions)
+                    IslandContent(state, sizes, actions, look, stateLines, replying)
                 }
             }
         }
     }
+}
+
+/** The colour of the line around the island: the music's, the call's, the alert's. */
+@Composable
+private fun glowColor(show: IslandShow, look: IslandLook): Color {
+    val theme = LocalTheme.current
+    return when (show) {
+        IslandShow.Hidden -> Color.Transparent
+        is IslandShow.Compact -> liveColor(show.live, look)
+        is IslandShow.Expanded -> liveColor(show.live, look)
+        is IslandShow.Alert -> when (val a = show.alert) {
+            is IslandAlert.Charging -> Green
+            is IslandAlert.Ringer -> if (a.mode == RingerMode.Silent) Red else if (a.mode == RingerMode.Vibrate) Orange else Color.White
+            is IslandAlert.Headphones -> theme.violetLight
+        }
+        is IslandShow.Banner -> theme.violetLight
+    }.copy(alpha = 0.7f)
+}
+
+@Composable
+private fun liveColor(live: Live, look: IslandLook): Color = when (live) {
+    is Live.Music -> barsColor(live.media.art, look)
+    is Live.Note -> clockColor(live.note.kind)
+}
+
+/** The colour of the music bars: the cover's, the theme's or white, as the settings say. */
+@Composable
+private fun barsColor(art: ImageBitmap?, look: IslandLook): Color = when (look.color) {
+    IslandColor.Cover -> rememberAccent(art)
+    IslandColor.Theme -> LocalTheme.current.violetLight
+    IslandColor.White -> Color.White
 }
 
 private fun contentKey(show: IslandShow): String = when (show) {
@@ -387,6 +564,8 @@ private fun contentKey(show: IslandShow): String = when (show) {
     is IslandShow.Compact -> "compact:" + liveKey(show.live)
     is IslandShow.Expanded -> "expanded:" + liveKey(show.live)
     is IslandShow.Alert -> "alert:" + show.id
+    // the next message of the same chat comes in anew, but an open one stays put
+    is IslandShow.Banner -> if (show.open) "card:" + show.notice.key else "banner:" + show.notice.serial
 }
 
 private fun liveKey(live: Live): String = when (live) {
@@ -404,6 +583,7 @@ internal fun describe(show: IslandShow): String = when (show) {
         is IslandAlert.Ringer -> ringerText(a.mode)
         is IslandAlert.Headphones -> "${a.name} conectado"
     }
+    is IslandShow.Banner -> "notificação de ${show.notice.app}: ${show.notice.title}" + if (show.open) ", aberta" else ""
 }
 
 private fun describe(live: Live): String = when (live) {
@@ -439,18 +619,30 @@ private fun clockColor(kind: LiveKind): Color = when (kind) {
 }
 
 @Composable
-private fun IslandContent(show: IslandShow, sizes: IslandSizes, actions: IslandActions) {
+private fun IslandContent(
+    show: IslandShow,
+    sizes: IslandSizes,
+    actions: IslandActions,
+    look: IslandLook,
+    lines: Int,
+    replying: Boolean,
+) {
     when (show) {
         IslandShow.Hidden -> Unit
         is IslandShow.Compact -> when (val live = show.live) {
-            is Live.Music -> CompactMusic(live.media, sizes)
+            is Live.Music -> CompactMusic(live.media, sizes, look)
             is Live.Note -> CompactNote(live.note, sizes)
         }
         is IslandShow.Expanded -> when (val live = show.live) {
-            is Live.Music -> ExpandedMusic(live.media, actions)
-            is Live.Note -> ExpandedNote(live.note, actions)
+            is Live.Music -> ExpandedMusic(live.media, actions, look) { actions.open(show) }
+            is Live.Note -> ExpandedNote(live.note, actions) { actions.open(show) }
         }
         is IslandShow.Alert -> AlertContent(show.alert, sizes)
+        is IslandShow.Banner -> if (show.open) {
+            NoticeCard(show.notice, lines, replying, actions) { actions.open(show) }
+        } else {
+            NoticeBanner(show.notice)
+        }
     }
 }
 
@@ -492,8 +684,8 @@ private fun Line(text: String, style: TextStyle, modifier: Modifier = Modifier) 
     BasicText(text, modifier, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun CompactMusic(media: MediaState, sizes: IslandSizes) {
-    val accent = rememberAccent(media.art)
+private fun CompactMusic(media: MediaState, sizes: IslandSizes, look: IslandLook) {
+    val accent = barsColor(media.art, look)
     val art = with(LocalDensity.current) { (sizes.height - 12.dp.toPx()).toDp() }
     Sides(
         sizes,
@@ -566,16 +758,22 @@ private fun AlertContent(alert: IslandAlert, sizes: IslandSizes) {
     }
 }
 
+/** A tap that opens the app, on the cover and the names of the open island. */
+private fun Modifier.opens(onOpen: () -> Unit): Modifier =
+    clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = "Abrir o app", onClick = onOpen)
+
 @Composable
-private fun ExpandedMusic(media: MediaState, actions: IslandActions) {
-    val accent = rememberAccent(media.art)
+private fun ExpandedMusic(media: MediaState, actions: IslandActions, look: IslandLook, onOpen: () -> Unit) {
+    val accent = barsColor(media.art, look)
     Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Art(media.art, 58.dp, 14.dp)
-            Spacer(Modifier.width(13.dp))
-            Column(Modifier.weight(1f)) {
-                Line(media.title.ifEmpty { "Música" }, style(16.dp.textSize()))
-                Line(media.artist, style(14.dp.textSize(), Secondary, FontWeight.Normal))
+            Row(Modifier.weight(1f).opens(onOpen), verticalAlignment = Alignment.CenterVertically) {
+                Art(media.art, 58.dp, 14.dp)
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f)) {
+                    Line(media.title.ifEmpty { "Música" }, style(16.dp.textSize()))
+                    Line(media.artist, style(14.dp.textSize(), Secondary, FontWeight.Normal))
+                }
             }
             Spacer(Modifier.width(10.dp))
             Bars(accent, media.isPlaying, Modifier.size(24.dp, 20.dp))
@@ -631,9 +829,9 @@ private fun time(ms: Long): String {
 }
 
 @Composable
-private fun ExpandedNote(note: LiveNote, actions: IslandActions) {
+private fun ExpandedNote(note: LiveNote, actions: IslandActions, onOpen: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(start = 18.dp, end = 20.dp, top = 32.dp, bottom = 14.dp)) {
-        Row(Modifier.height(50.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(50.dp).opens(onOpen), verticalAlignment = Alignment.CenterVertically) {
             NoteIcon(note, 46.dp, round = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -660,14 +858,20 @@ private fun ExpandedNote(note: LiveNote, actions: IslandActions) {
 
 @Composable
 private fun ActionPill(action: LiveAction, modifier: Modifier, onClick: () -> Unit) {
-    val press = remember { MutableInteractionSource() }
-    val pressed by press.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, spring(0.6f, 900f), label = "pill")
     val color = when (action.tone) {
         ActionTone.Decline -> Red
         ActionTone.Accept -> Green
         ActionTone.Plain -> Faint
     }
+    Pill(action.title, color, modifier, onClick)
+}
+
+/** A round-ended button with a word, that gives a little under the finger. */
+@Composable
+private fun Pill(title: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, spring(0.6f, 900f), label = "pill")
     Box(
         modifier
             .fillMaxHeight()
@@ -677,7 +881,174 @@ private fun ActionPill(action: LiveAction, modifier: Modifier, onClick: () -> Un
             .clickable(press, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Line(action.title, style(14.dp.textSize()), Modifier.padding(horizontal = 10.dp))
+        Line(title, style(14.dp.textSize()), Modifier.padding(horizontal = 10.dp))
+    }
+}
+
+/** How much of a row of buttons one takes: about as much as its name needs, with its padding. */
+private fun pillWeight(title: String): Float = (title.length.coerceIn(6, 24) + 4).toFloat()
+
+/** When a notification came, in words: "agora", "há 5 min", "14:32". */
+@Composable
+private fun ago(postedAt: Long): String {
+    val now by rememberNow(30_000L)
+    val minutes = (now - postedAt) / 60_000L
+    return when {
+        postedAt <= 0L || minutes < 1 -> "agora"
+        minutes < 60 -> "há $minutes min"
+        else -> java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(postedAt))
+    }
+}
+
+/** The face of a notification: who wrote (with the app on a corner), or the app. */
+@Composable
+private fun NoticeIcon(notice: Notice, size: Dp) {
+    val picture = notice.picture
+    val icon = notice.icon
+    Box(Modifier.size(size)) {
+        when {
+            picture != null -> {
+                Image(picture, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+                if (icon != null) {
+                    val small = size * 0.42f
+                    Image(
+                        icon, null,
+                        Modifier.size(small).align(Alignment.BottomEnd).offset(3.dp, 3.dp).clip(RoundedCornerShape(small * 0.26f)),
+                    )
+                }
+            }
+            icon != null -> Image(icon, null, Modifier.fillMaxSize().clip(RoundedCornerShape(size * 0.24f)))
+            else -> Disc(size, true, Color.White) { bell(it) }
+        }
+    }
+}
+
+/** A notification that just came: who, and the start of what it says, under the camera. */
+@Composable
+private fun NoticeBanner(notice: Notice) {
+    Row(
+        Modifier.fillMaxSize().padding(start = 16.dp, end = 18.dp, top = IslandSizes.CARD_TOP.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NoticeIcon(notice, 40.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Line(notice.title, style(15.dp.textSize(), weight = FontWeight.Medium), Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                Line(ago(notice.postedAt), style(12.dp.textSize(), Secondary, FontWeight.Normal))
+            }
+            val first = notice.text.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
+            if (first.isNotEmpty()) Line(first, style(14.dp.textSize(), Secondary, FontWeight.Normal))
+        }
+    }
+}
+
+/** A notification opened in the island: all it says, its buttons, and an answer. */
+@Composable
+private fun NoticeCard(notice: Notice, lines: Int, replying: Boolean, actions: IslandActions, onOpen: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(
+            start = IslandSizes.CARD_SIDE.dp,
+            end = IslandSizes.CARD_SIDE.dp,
+            top = IslandSizes.CARD_TOP.dp,
+            bottom = IslandSizes.CARD_BOTTOM.dp,
+        ),
+    ) {
+        Row(Modifier.fillMaxWidth().height(IslandSizes.CARD_HEADER.dp).opens(onOpen), verticalAlignment = Alignment.CenterVertically) {
+            NoticeIcon(notice, 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Line(notice.title, style(16.dp.textSize(), weight = FontWeight.Medium))
+                Line(notice.app + " · " + ago(notice.postedAt), style(12.5.dp.textSize(), Secondary, FontWeight.Normal))
+            }
+            Glyph(Modifier.size(20.dp)) { chevronRight(Secondary) }
+        }
+        if (lines > 0) {
+            Spacer(Modifier.height(IslandSizes.CARD_GAP.dp))
+            BasicText(
+                notice.text,
+                style = style(IslandSizes.CARD_TEXT.dp.textSize(), Color.White.copy(alpha = 0.9f), FontWeight.Normal)
+                    .copy(lineHeight = IslandSizes.CARD_LINE.dp.textSize()),
+                maxLines = IslandSizes.CARD_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val answer = notice.actions.firstOrNull { it.replies }
+        if (notice.actions.isNotEmpty() || notice.clearable) {
+            Spacer(Modifier.height(IslandSizes.CARD_ROW_GAP.dp))
+            if (replying && answer != null) {
+                ReplyField(notice, answer, actions)
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().height(IslandSizes.CARD_ROW.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // the longer the name of a button, the wider it is ("Marcar como lida" and "Limpar")
+                    for (a in notice.actions) {
+                        if (a.replies) {
+                            Pill(a.title, Blue, Modifier.weight(pillWeight(a.title))) { actions.replying(true) }
+                        } else {
+                            ActionPill(a, Modifier.weight(pillWeight(a.title))) { actions.noticeAction(notice, a) }
+                        }
+                    }
+                    if (notice.clearable) Pill("Limpar", Faint, Modifier.weight(pillWeight("Limpar"))) { actions.clear(notice) }
+                }
+            }
+        }
+    }
+}
+
+/** Where the answer is typed: the keyboard comes up with it. */
+@Composable
+private fun ReplyField(notice: Notice, answer: LiveAction, actions: IslandActions) {
+    var text by remember(notice.key) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // the window takes the keyboard a moment after it is asked to
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) {
+        if (focused) {
+            runCatching { focus.requestFocus() }
+            keyboard?.show()
+        }
+    }
+    fun send() {
+        val t = text.trim()
+        if (t.isNotEmpty()) actions.reply(notice, answer, t)
+    }
+    Row(Modifier.fillMaxWidth().height(IslandSizes.CARD_ROW.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(Faint).padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (text.isEmpty()) Line("Responder a ${notice.title}", style(14.dp.textSize(), Secondary, FontWeight.Normal))
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Resposta" },
+                singleLine = true,
+                textStyle = style(14.dp.textSize(), Color.White, FontWeight.Normal),
+                cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        val ready = text.isNotBlank()
+        Box(
+            Modifier
+                .size(IslandSizes.CARD_ROW.dp)
+                .clip(CircleShape)
+                .background(if (ready) Blue else Faint)
+                .clickable(enabled = ready, role = Role.Button, onClickLabel = "Enviar") { send() }
+                .semantics { contentDescription = "Enviar" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(Modifier.size(20.dp)) { arrowUp(Color.White) }
+        }
+        Spacer(Modifier.width(4.dp))
+        IslandButton("Cancelar", 18.dp, { actions.replying(false) }, Modifier.size(36.dp)) { close(Secondary) }
     }
 }
 

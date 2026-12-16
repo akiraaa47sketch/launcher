@@ -1,6 +1,7 @@
 package io.github.akiraaa47sketch.launcher.island
 
 import android.app.PendingIntent
+import android.app.RemoteInput
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import io.github.akiraaa47sketch.launcher.data.MediaState
@@ -26,9 +27,18 @@ enum class LiveKind {
 /** How a button of a notification looks in the island. */
 enum class ActionTone { Plain, Accept, Decline }
 
-/** A button of a notification (answer, hang up, pause…). */
+/** A button of a notification (answer, hang up, pause, reply…). */
 @Immutable
-data class LiveAction(val title: String, val tone: ActionTone, val intent: PendingIntent?)
+data class LiveAction(
+    val title: String,
+    val tone: ActionTone,
+    val intent: PendingIntent?,
+    /** Where a typed answer goes, for a button that answers (none for the others). */
+    val inputs: List<RemoteInput> = emptyList(),
+) {
+    /** A button that takes a typed answer (Reply). */
+    val replies: Boolean get() = inputs.isNotEmpty()
+}
 
 /** A notification that lasts (a call, a timer, directions), as the island shows it. */
 @Immutable
@@ -52,6 +62,44 @@ data class LiveNote(
     /** When it was posted, to put the newest first among two of a kind. */
     val postedAt: Long = 0,
 )
+
+/** A notification that comes and goes (a message, an e-mail…), as the island tells it. */
+@Immutable
+data class Notice(
+    val key: String,
+    val packageName: String,
+    /** The name of the app. */
+    val app: String,
+    val title: String,
+    /** What it says: the last messages of a chat, one a line. */
+    val text: String = "",
+    /** The photo of who wrote, or the notification's picture. */
+    val picture: ImageBitmap? = null,
+    /** The app's icon, in colour. */
+    val icon: ImageBitmap? = null,
+    val actions: List<LiveAction> = emptyList(),
+    /** What a tap opens (the chat, the e-mail…). */
+    val open: PendingIntent? = null,
+    /** Whether the user may clear it. */
+    val clearable: Boolean = true,
+    /** Whether opening it clears it, like a tap in the notifications. */
+    val autoCancel: Boolean = false,
+    val postedAt: Long = 0,
+    /** Grows with each notification told: the next message of the same chat is news again. */
+    val serial: Long = 0,
+    /** Told with the phone locked: only that something came. */
+    val locked: Boolean = false,
+) {
+    /** Only that something came, for a locked phone: no names, no words, no buttons. */
+    fun hidden(): Notice = copy(
+        title = app,
+        text = "Nova notificação",
+        picture = null,
+        actions = emptyList(),
+        clearable = false,
+        locked = true,
+    )
+}
 
 /** One thing the island keeps showing while it lasts. */
 @Immutable
@@ -96,6 +144,9 @@ sealed interface IslandShow {
 
     /** A wide pill for a moment (charging, silent mode, headphones). */
     data class Alert(val alert: IslandAlert, val id: Long) : IslandShow
+
+    /** A notification that just came: wide for a moment, or big ([open]) to read and answer it. */
+    data class Banner(val notice: Notice, val open: Boolean = false) : IslandShow
 }
 
 /** What the island chooses to show, from everything going on. */
@@ -108,6 +159,9 @@ object IslandRules {
 
     /** The big island goes back to small after this long without a touch. */
     const val EXPANDED_MS = 8_000L
+
+    /** How long a notification stays when nothing else is said (the settings choose). */
+    const val NOTICE_MS = 5_000L
 
     private fun rank(live: Live): Int = when (live) {
         is Live.Music -> 4
@@ -136,23 +190,28 @@ object IslandRules {
     }
 
     /**
-     * What the island shows: the big one while the user has it open, else an alert,
-     * else the most important thing going on (a call that rings opens by itself).
+     * What the island shows: what the user opened (a player, a notification to read),
+     * else a call that rings (it opens by itself), else a notification that just came,
+     * else an alert, else the most important thing going on.
      *
      * @param expanded the [Live.id] the user opened, if any.
      * @param closed the ringing call the user closed (it stays small).
+     * @param banner the notification being told, if any.
      */
     fun show(
         lives: List<Live>,
         alert: IslandShow.Alert?,
         expanded: String?,
         closed: String?,
+        banner: IslandShow.Banner? = null,
     ): IslandShow {
         if (expanded != null) lives.firstOrNull { it.id == expanded }?.let { return IslandShow.Expanded(it) }
+        if (banner != null && banner.open) return banner
+        val first = lives.firstOrNull()
+        if (first is Live.Note && first.note.kind == LiveKind.Ringing && first.id != closed) return IslandShow.Expanded(first)
+        if (banner != null) return banner
         if (alert != null) return alert
-        val first = lives.firstOrNull() ?: return IslandShow.Hidden
-        val ringing = first is Live.Note && first.note.kind == LiveKind.Ringing
-        return if (ringing && first.id != closed) IslandShow.Expanded(first) else IslandShow.Compact(first)
+        return first?.let { IslandShow.Compact(it) } ?: IslandShow.Hidden
     }
 
     /** "4:05", or "1:02:09" past an hour, for a time that counts up from or down to [clock]. */
