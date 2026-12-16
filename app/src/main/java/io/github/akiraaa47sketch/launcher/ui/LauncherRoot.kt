@@ -38,6 +38,7 @@ import io.github.akiraaa47sketch.launcher.ui.home.LocalCascade
 import io.github.akiraaa47sketch.launcher.ui.home.TILE_CORNER
 import io.github.akiraaa47sketch.launcher.ui.home.RevealShape
 import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenter
+import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterBackdrop
 import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions
 import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterData
 import io.github.akiraaa47sketch.launcher.ui.panel.QuickTile
@@ -531,7 +532,9 @@ fun LauncherRoot(vm: LauncherViewModel) {
             val frost = max(sheetFrost.value, panelProgress.value).coerceIn(0f, 1f)
             if (frost > 0.001f) {
                 if (Build.VERSION.SDK_INT >= 31) {
-                    val radius = frost * 20.dp.toPx()
+                    // a more solid control center blurs what is behind it more
+                    val panelBlur = panelProgress.value * settings.panelOpacity * 14.dp.toPx()
+                    val radius = frost * 20.dp.toPx() + panelBlur
                     renderEffect = BlurEffect(radius, radius, TileMode.Decal)
                 } else {
                     visible *= 1f - 0.4f * frost
@@ -1288,12 +1291,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
                 // the control center, pulled down over the home screen
                 if (!panelHidden) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = panelProgress.value.coerceIn(0f, 1f) }
-                            .background(Color.Black.copy(alpha = 0.3f)),
-                    )
+                    ControlCenterBackdrop(settings.panelOpacity, progress = { panelProgress.value })
                     ControlCenter(
                         data = ControlCenterData(
                             now = now,
@@ -1308,6 +1306,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                         progress = { panelProgress.value },
                         topInset = topInset,
                         bottomInset = bottomInset,
+                        opacity = settings.panelOpacity,
                     )
                 }
 

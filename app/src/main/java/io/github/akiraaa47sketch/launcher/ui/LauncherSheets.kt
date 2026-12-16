@@ -321,6 +321,15 @@ fun SettingsContent(
         label = { it.title },
         onSelect = { pull -> update { it.copy(pullDown = pull) } },
     )
+    if (settings.pullDown == PullDown.Panel) {
+        GlassSlider("Fundo da central", settings.panelOpacity, { v -> update { it.copy(panelOpacity = v) } }) {
+            when {
+                it < 0.2f -> "Transparente"
+                it > 0.85f -> "Quase sólido"
+                else -> "${(it * 100).roundToInt()}%"
+            }
+        }
+    }
     SheetSection("Ilha")
     SheetRow(
         "Ilha estilo iPhone", { island(it) },

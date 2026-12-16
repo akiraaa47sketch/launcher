@@ -146,7 +146,11 @@ Android.
 ## Central de controle e notificações
 
 Deslize para baixo em qualquer lugar da tela inicial: a central desce de vidro
-por cima de tudo (o fundo fica desfocado), acompanhando o dedo.
+por cima de tudo (o fundo fica desfocado e escurecido), acompanhando o dedo.
+Em **Configurações → Tela inicial → Fundo da central** você escolhe o quanto
+ela é transparente: mais para a esquerda o vidro deixa ver a tela inicial e o
+papel de parede por trás; mais para a direita o fundo escurece e os cards ficam
+quase sólidos.
 
 - **Botões rápidos:** Wi‑Fi, dados móveis, Bluetooth, modo avião, lanterna,
   Não perturbe, som (som → vibrar → silencioso) e rotação automática.

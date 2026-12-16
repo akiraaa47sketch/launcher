@@ -131,6 +131,11 @@ data class LauncherSettings(
     val unlockEffect: ScreenEffect = ScreenEffect.Blur,
     /** What pulling down on the home screen opens. */
     val pullDown: PullDown = PullDown.Panel,
+    /**
+     * How solid the control center is (0..1): how dark the home screen gets behind it
+     * and how much colour its cards have over the wallpaper.
+     */
+    val panelOpacity: Float = 0.6f,
     /** Two quick taps on an empty part of the home screen lock the phone. */
     val doubleTapLock: Boolean = true,
     val drawerStyle: DrawerStyle = DrawerStyle.Library,
@@ -210,6 +215,7 @@ data class LauncherSettings(
         put("returnEffect", returnEffect.name)
         put("unlockEffect", unlockEffect.name)
         put("pullDown", pullDown.name)
+        put("panelOpacity", panelOpacity.toDouble())
         put("doubleTapLock", doubleTapLock)
         put("drawerStyle", drawerStyle.name)
         if (libraryOrder.isNotEmpty()) put("libraryOrder", JSONArray(libraryOrder))
@@ -268,6 +274,7 @@ data class LauncherSettings(
                     },
                     unlockEffect = runCatching { ScreenEffect.valueOf(o.optString("unlockEffect")) }.getOrDefault(d.unlockEffect),
                     pullDown = runCatching { PullDown.valueOf(o.optString("pullDown")) }.getOrDefault(d.pullDown),
+                    panelOpacity = o.optDouble("panelOpacity", d.panelOpacity.toDouble()).toFloat().coerceIn(0f, 1f),
                     doubleTapLock = o.optBoolean("doubleTapLock", d.doubleTapLock),
                     drawerStyle = runCatching { DrawerStyle.valueOf(o.optString("drawerStyle")) }.getOrDefault(d.drawerStyle),
                     libraryOrder = o.optJSONArray("libraryOrder")?.let { a ->

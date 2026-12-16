@@ -41,6 +41,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -156,6 +159,41 @@ interface ControlCenterActions {
 
 private val PtBr: Locale = Locale.forLanguageTag("pt-BR")
 
+/** The glass of the cards of the control center (more solid as the panel is). */
+private val LocalPanelGlass = staticCompositionLocalOf { panelGlass(0.6f) }
+
+/**
+ * The glass of the cards for an [opacity] of the panel (0..1): from the glass of the
+ * home screen's cards, clear, to a dark glass that hides the wallpaper behind it.
+ */
+private fun panelGlass(opacity: Float): GlassStyle {
+    val o = opacity.coerceIn(0f, 1f)
+    val card = GlassStyle.Card
+    return card.copy(
+        tint = lerp(Color(0xFF3A2C5C), Color(0xFF130C21), o).copy(alpha = 0.22f + 0.66f * o),
+        // the light of the wallpaper on the edges fades too: it is what shows through most
+        litRim = card.litRim * (1f - 0.55f * o),
+        bevelAlpha = card.bevelAlpha * (1f - 0.6f * o),
+        topLight = card.topLight * (1f - 0.5f * o),
+        solid = Color(0xFF1C1530).copy(alpha = 0.94f + 0.05f * o),
+    )
+}
+
+/**
+ * What darkens the home screen behind the control center: more as the panel is more
+ * solid ([opacity], 0..1), and as it comes down ([progress]).
+ */
+@Composable
+fun ControlCenterBackdrop(opacity: Float, progress: () -> Float, modifier: Modifier = Modifier) {
+    val color = Color(0xFF07040D).copy(alpha = 0.25f + 0.7f * opacity.coerceIn(0f, 1f))
+    Box(
+        modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
+            .background(color),
+    )
+}
+
 /**
  * The control center and the notifications, pulled down over the home screen: it
  * follows [progress] (0 closed, 1 open), comes down from the top and fades in.
@@ -168,6 +206,23 @@ fun ControlCenter(
     topInset: Dp,
     bottomInset: Dp,
     modifier: Modifier = Modifier,
+    /** How solid the cards are (0..1); see [ControlCenterBackdrop]. */
+    opacity: Float = 0.6f,
+) {
+    val glass = remember(opacity) { panelGlass(opacity) }
+    CompositionLocalProvider(LocalPanelGlass provides glass) {
+        ControlCenterContent(data, actions, progress, topInset, bottomInset, modifier)
+    }
+}
+
+@Composable
+private fun ControlCenterContent(
+    data: ControlCenterData,
+    actions: ControlCenterActions,
+    progress: () -> Float,
+    topInset: Dp,
+    bottomInset: Dp,
+    modifier: Modifier,
 ) {
     val theme = LocalTheme.current
     val density = LocalDensity.current
@@ -332,7 +387,7 @@ private fun Pill(text: String, onClick: () -> Unit) {
 @Composable
 private fun Tiles(quick: QuickState, actions: ControlCenterActions) {
     val tiles = QuickTile.entries.filter { it != QuickTile.Torch || quick.hasTorch }
-    GlassBox(Modifier.fillMaxWidth(), shape = GlassShape(30.dp), style = GlassStyle.Card) {
+    GlassBox(Modifier.fillMaxWidth(), shape = GlassShape(30.dp), style = LocalPanelGlass.current) {
         Column(Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 6.dp)) {
             tiles.chunked(4).forEachIndexed { row, line ->
                 if (row > 0) Spacer(Modifier.height(12.dp))
@@ -415,7 +470,7 @@ private fun Tile(tile: QuickTile, quick: QuickState, actions: ControlCenterActio
 @Composable
 private fun Sliders(quick: QuickState, actions: ControlCenterActions) {
     val theme = LocalTheme.current
-    GlassBox(Modifier.fillMaxWidth(), shape = GlassShape(30.dp), style = GlassStyle.Card) {
+    GlassBox(Modifier.fillMaxWidth(), shape = GlassShape(30.dp), style = LocalPanelGlass.current) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
@@ -518,7 +573,7 @@ private fun MediaCard(media: MediaState, actions: ControlCenterActions) {
     GlassBox(
         Modifier.fillMaxWidth().pressable(pressedScale = 0.97f, onClick = actions::mediaOpen),
         shape = GlassShape(26.dp),
-        style = GlassStyle.Card,
+        style = LocalPanelGlass.current,
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -575,7 +630,7 @@ private fun Notifications(data: ControlCenterData, actions: ControlCenterActions
         !data.hasAccess -> GlassBox(
             Modifier.fillMaxWidth().pressable(pressedScale = 0.97f, onClick = actions::grantAccess),
             shape = GlassShape(24.dp),
-            style = GlassStyle.Card,
+            style = LocalPanelGlass.current,
         ) {
             Column(Modifier.padding(18.dp)) {
                 BasicText("Ver as notificações aqui", style = textStyle(15.dp.textSize(), theme.textPrimary, FontWeight.Medium))
@@ -659,7 +714,7 @@ private fun NoticeCard(notice: Notice, now: Long, actions: ControlCenterActions)
             }
             .pressable(pressedScale = 0.98f) { actions.openNotice(notice) },
         shape = GlassShape(24.dp),
-        style = GlassStyle.Card,
+        style = LocalPanelGlass.current,
         bloom = false,
     ) {
         Row(Modifier.fillMaxWidth().padding(14.dp)) {

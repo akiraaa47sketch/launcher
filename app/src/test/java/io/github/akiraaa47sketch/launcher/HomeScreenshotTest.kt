@@ -1048,7 +1048,17 @@ class HomeScreenshotTest {
 
     /** The control center pulled down over the home screen, with notifications. */
     @Test
-    fun controlCenter() {
+    fun controlCenter() = controlCenter(LauncherSettings(), "screenshots/control_center.png")
+
+    /** The control center made as solid as it goes. */
+    @Test
+    fun controlCenterSolid() = controlCenter(LauncherSettings(panelOpacity = 1f), "screenshots/control_center_solid.png")
+
+    /** The control center made as clear as it goes (as it was at first). */
+    @Test
+    fun controlCenterClear() = controlCenter(LauncherSettings(panelOpacity = 0f), "screenshots/control_center_clear.png")
+
+    private fun controlCenter(settings: LauncherSettings, file: String) {
         val notices = listOf(
             io.github.akiraaa47sketch.launcher.island.Notice(
                 key = "1", packageName = "com.whatsapp", app = "WhatsApp", title = "Ana",
@@ -1062,11 +1072,11 @@ class HomeScreenshotTest {
         val quick = io.github.akiraaa47sketch.launcher.data.QuickState(
             wifi = true, bluetooth = true, hasTorch = true, brightness = 0.6f, canWriteSettings = true,
         )
-        render {
+        render(settings) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 renderEffect = androidx.compose.ui.graphics.BlurEffect(50f, 50f, androidx.compose.ui.graphics.TileMode.Decal)
             }) { Home(it) }
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
+            io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterBackdrop(it.panelOpacity, progress = { 1f })
             io.github.akiraaa47sketch.launcher.ui.panel.ControlCenter(
                 data = io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterData(
                     now = now, is24h = true, battery = BatteryInfo(78, false), quick = quick,
@@ -1076,10 +1086,11 @@ class HomeScreenshotTest {
                 progress = { 1f },
                 topInset = 46.dp,
                 bottomInset = 24.dp,
+                opacity = it.panelOpacity,
             )
         }
         compose.onNodeWithText("Ana").assertExists()
-        compose.onRoot().captureRoboImage("screenshots/control_center.png")
+        compose.onRoot().captureRoboImage(file)
     }
 
     /** The digital clock widget: only the time, large. */
