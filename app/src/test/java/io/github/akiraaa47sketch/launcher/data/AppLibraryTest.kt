@@ -101,4 +101,28 @@ class AppLibraryTest {
         assertEquals(twice.score, read.getValue("a/.Main").score, 1e-4f)
         assertTrue(AppUsage.read("not json").isEmpty())
     }
+
+    @Test
+    fun foldersKeepTheOrderTheUserGaveThem() {
+        val folders = listOf("a", "b", "c", "d").map { LibraryFolder(it, it, emptyList()) }
+        // no order: as they come
+        assertEquals(listOf("a", "b", "c", "d"), AppLibrary.arranged(folders, emptyList()).map { it.id })
+        // the order given; a folder that is gone is passed over, a new one goes at the end
+        assertEquals(
+            listOf("c", "a", "b", "d"),
+            AppLibrary.arranged(folders, listOf("c", "gone", "a", "b")).map { it.id },
+        )
+        // moving one: taken out and put at its new place
+        assertEquals(listOf("b", "c", "a", "d"), AppLibrary.moved(listOf("a", "b", "c", "d"), 0, 2))
+        assertEquals(listOf("d", "a", "b", "c"), AppLibrary.moved(listOf("a", "b", "c", "d"), 3, 0))
+        assertEquals(listOf("a", "b"), AppLibrary.moved(listOf("a", "b"), 0, 5))
+
+        val apps = listOf(
+            app("com.whatsapp", "WhatsApp", installed = now - day),
+            app("com.spotify.music", "Spotify", installed = now - 2 * day),
+        )
+        val built = AppLibrary.build(apps, emptyMap(), emptyList(), now).map { it.id }
+        val reversed = AppLibrary.build(apps, emptyMap(), emptyList(), now, order = built.reversed()).map { it.id }
+        assertEquals(built.reversed(), reversed)
+    }
 }

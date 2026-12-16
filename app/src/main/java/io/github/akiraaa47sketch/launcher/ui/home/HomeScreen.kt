@@ -194,7 +194,11 @@ interface HomeActions {
     fun mediaOutput() {}
     fun mediaOpen() {}
     fun mediaGrantAccess() {}
+    /** Jumps to [ms] into the song. */
+    fun mediaSeek(ms: Long) {}
     fun homeMenu() {}
+    /** Two quick taps on an empty part of the home screen. */
+    fun doubleTap() {}
     fun swipeDown() {}
 
     /** A swipe down pulls the control center: [distance] px so far. */
@@ -299,24 +303,36 @@ fun HomeScreen(
         val currentEdit by rememberUpdatedState(editActions)
         val editing = edit != null
         val cascade = LocalCascade.current
+        // where the home screen is: the finger is followed on the screen, not on the home screen
+        // (it shrinks while the drawer comes, which would make the drawer lag behind the finger)
+        val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
         CompositionLocalProvider(LocalMetrics provides metrics) {
             Column(
                 Modifier
                     .fillMaxSize()
+                    .onPlaced { place[0] = it }
                     .pointerInput(editing) {
                         if (editing) {
                             detectTapGestures { currentEdit.select(null, null) }
                         } else {
-                            detectTapGestures(onLongPress = { currentActions.homeMenu() })
+                            detectTapGestures(
+                                onDoubleTap = { currentActions.doubleTap() },
+                                onLongPress = { currentActions.homeMenu() },
+                            )
                         }
                     }
                     .pointerInput(editing) {
                         if (editing) return@pointerInput
                         var total = 0f
+                        // the finger's height on the screen at the last event (NaN: none yet)
+                        var lastY = Float.NaN
                         val tracker = VelocityTracker()
+                        fun screenY(position: Offset): Float =
+                            place[0]?.takeIf { it.isAttached }?.localToRoot(position)?.y ?: position.y
                         detectVerticalDragGestures(
                             onDragStart = {
                                 total = 0f
+                                lastY = Float.NaN
                                 tracker.resetTracking()
                             },
                             onDragEnd = {
@@ -332,8 +348,11 @@ fun HomeScreen(
                                 else currentActions.panelRelease(0f, 0f, far = false)
                             },
                             onVerticalDrag = { change, amount ->
-                                total += amount
-                                tracker.addPosition(change.uptimeMillis, change.position)
+                                val y = screenY(change.position)
+                                // the first move brings the part past the touch slop
+                                total += if (lastY.isNaN()) amount else y - lastY
+                                lastY = y
+                                tracker.addPosition(change.uptimeMillis, Offset(0f, y))
                                 currentActions.drawerPull((-total).coerceAtLeast(0f))
                                 currentActions.panelPull(total.coerceAtLeast(0f))
                             },
@@ -613,6 +632,20 @@ private fun WidgetView(
                 WidgetKind.Forecast -> ForecastWidget(data.weather, actions::weatherClick, fill)
                 WidgetKind.Note -> NoteWidget(item.text, { actions.editNote(item.id) }, fill)
                 WidgetKind.Spacer -> Box(fill)
+                WidgetKind.Player -> PlayerWidget(
+                    media = data.media,
+                    sourceLabel = data.mediaSourceLabel,
+                    liveProgress = data.liveProgress && !editing,
+                    onPlayPause = actions::mediaPlayPause,
+                    onNext = actions::mediaNext,
+                    onPrevious = actions::mediaPrevious,
+                    onShuffle = actions::mediaShuffle,
+                    onOutput = actions::mediaOutput,
+                    onOpen = actions::mediaOpen,
+                    onGrantAccess = actions::mediaGrantAccess,
+                    onSeek = actions::mediaSeek,
+                    modifier = fill,
+                )
             }
         }
     }

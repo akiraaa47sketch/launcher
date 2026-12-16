@@ -767,4 +767,28 @@ object Glyphs {
             drawLine(color, Offset(12f + 7f * c, 12f + 7f * s) * u, Offset(12f + 9.4f * c, 12f + 9.4f * s) * u, 1.9f * u, StrokeCap.Round)
         }
     }
+    /** A padlock: locking the screen. */
+    fun DrawScope.lock(color: Color) = grid24 { u ->
+        val stroke = Stroke(1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(color, Offset(5f * u, 10.5f * u), Size(14f * u, 10f * u), CornerRadius(2.6f * u), style = stroke)
+        val shackle = Path().apply {
+            moveTo(8f * u, 10.5f * u)
+            lineTo(8f * u, 8f * u)
+            cubicTo(8f * u, 5.2f * u, 9.8f * u, 3.5f * u, 12f * u, 3.5f * u)
+            cubicTo(14.2f * u, 3.5f * u, 16f * u, 5.2f * u, 16f * u, 8f * u)
+            lineTo(16f * u, 10.5f * u)
+        }
+        drawPath(shackle, color, style = stroke)
+        drawCircle(color, 1.3f * u, Offset(12f * u, 15.5f * u))
+    }
+
+    /** Four squares, one of them moving: arranging the folders. */
+    fun DrawScope.arrange(color: Color) = grid24 { u ->
+        val stroke = Stroke(1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val r = CornerRadius(1.8f * u)
+        drawRoundRect(color, Offset(4f * u, 4f * u), Size(7f * u, 7f * u), r, style = stroke)
+        drawRoundRect(color, Offset(13f * u, 4f * u), Size(7f * u, 7f * u), r, style = stroke)
+        drawRoundRect(color, Offset(4f * u, 13f * u), Size(7f * u, 7f * u), r, style = stroke)
+        drawRoundRect(color, Offset(13.5f * u, 13.5f * u), Size(7f * u, 7f * u), r)
+    }
 }

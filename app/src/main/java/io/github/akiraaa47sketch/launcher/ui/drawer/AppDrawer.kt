@@ -57,6 +57,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -125,6 +127,13 @@ fun AppDrawer(
     style: DrawerStyle = DrawerStyle.Library,
     /** The folders of the library (made from [apps] alone when not given). */
     library: List<LibraryFolder>? = null,
+    /** The folders of the library are being put in another order (they wiggle; see [LibraryFolders]). */
+    arranging: Boolean = false,
+    onArranging: (Boolean) -> Unit = {},
+    /** The folders were put in this order (their ids). */
+    onArranged: (List<String>) -> Unit = {},
+    /** Back to the automatic order of the folders; null while it is the automatic one. */
+    onResetOrder: (() -> Unit)? = null,
 ) {
     val theme = LocalTheme.current
     val isLibrary = style == DrawerStyle.Library
@@ -139,8 +148,11 @@ fun AppDrawer(
     val folderProgress = remember { Animatable(0f) }
     val drawerPlace = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
+    val arrangingNow by rememberUpdatedState(arranging)
+    val setArranging by rememberUpdatedState(onArranging)
     LaunchedEffect(visible) {
         if (!visible) {
+            if (arrangingNow) setArranging(false)
             query = ""
             focus.clearFocus()
             openFolder = null
@@ -176,15 +188,34 @@ fun AppDrawer(
         }
     }
 
-    val listing = isLibrary && (searchFocused || query.isNotEmpty() || pickTitle != null)
+    val canArrange = isLibrary && pickTitle == null
+    val arrangingShown = arranging && canArrange
+    val listing = isLibrary && !arrangingShown && (searchFocused || query.isNotEmpty() || pickTitle != null)
 
     fun cancelSearch() {
         query = ""
         focus.clearFocus()
     }
 
-    BackHandler(enabled = visible && (openFolder != null || (isLibrary && pickTitle == null && (searchFocused || query.isNotEmpty())))) {
-        if (openFolder != null) hideFolder() else cancelSearch()
+    // arranging: no search, no open folder
+    LaunchedEffect(arrangingShown) {
+        if (arrangingShown) {
+            cancelSearch()
+            hideFolder()
+        }
+    }
+
+    BackHandler(
+        enabled = visible && (
+            arrangingShown || openFolder != null ||
+                (isLibrary && pickTitle == null && (searchFocused || query.isNotEmpty()))
+            ),
+    ) {
+        when {
+            arrangingShown -> onArranging(false)
+            openFolder != null -> hideFolder()
+            else -> cancelSearch()
+        }
     }
 
     // the names, without accents and in lower case, worked out once
@@ -317,7 +348,16 @@ fun AppDrawer(
                     filtered.firstOrNull()?.let { onApp(it, null) }
                     focus.clearFocus()
                 }
-                if (isLibrary) {
+                if (arrangingShown) {
+                    ArrangeBar(
+                        onReset = onResetOrder,
+                        onDone = { onArranging(false) },
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp)
+                            .fillMaxWidth()
+                            .height(48.dp),
+                    )
+                } else if (isLibrary) {
                     LibrarySearchBar(
                         query = query,
                         onQuery = { query = it },
@@ -363,6 +403,9 @@ fun AppDrawer(
                             onAppLongPress = onAppLongPress,
                             dragSource = dragSource,
                             onOpenFolder = ::showFolder,
+                            arranging = arrangingShown,
+                            onArranging = { on -> if (canArrange) onArranging(on) },
+                            onArranged = onArranged,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -539,6 +582,50 @@ private fun SearchField(
                 }
             }
             Spacer(Modifier.width(8.dp))
+        }
+    }
+}
+
+/** In place of the search while the folders are being arranged: what to do, and "Concluído". */
+@Composable
+private fun ArrangeBar(onReset: (() -> Unit)?, onDone: () -> Unit, modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            BasicText(
+                "Organizar pastas",
+                style = textStyle(16.dp.textSize(), theme.textPrimary, FontWeight.Medium),
+                maxLines = 1,
+            )
+            BasicText(
+                "Segure uma pasta e arraste",
+                style = textStyle(12.5.dp.textSize(), theme.textMuted),
+                maxLines = 1,
+            )
+        }
+        if (onReset != null) {
+            BasicText(
+                "Automática",
+                style = textStyle(14.dp.textSize(), theme.textSecondary, FontWeight.Medium),
+                modifier = Modifier
+                    .padding(end = 14.dp)
+                    .pressable(pressedScale = 0.9f, onClick = onReset)
+                    .semantics { contentDescription = "Voltar à ordem automática das pastas" },
+            )
+        }
+        GlassBox(
+            modifier = Modifier
+                .height(40.dp)
+                .pressable(pressedScale = 0.92f, bounce = true, onClick = onDone),
+            shape = GlassShape.Pill,
+            style = GlassStyle.Pill.copy(tint = theme.violet.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(
+                "Concluído",
+                style = textStyle(15.dp.textSize(), theme.textPrimary, FontWeight.Medium),
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
         }
     }
 }

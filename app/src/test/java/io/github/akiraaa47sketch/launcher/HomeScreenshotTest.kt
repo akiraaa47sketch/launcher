@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.graphicsLayer
+import io.github.akiraaa47sketch.launcher.ui.home.CoverLooks
 import io.github.akiraaa47sketch.launcher.ui.home.DigitalClockWidget
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -153,6 +154,7 @@ class HomeScreenshotTest {
     init {
         // every piece of glass drawn at once, not on its own thread
         GlassMasks.synchronous = true
+        CoverLooks.synchronous = true
     }
 
     @get:Rule
@@ -465,6 +467,50 @@ class HomeScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/drawer_grid.png")
     }
 
+    /** Held and carried, a folder of the library goes to another place, and the order is kept. */
+    @Test
+    fun drawerArranging() {
+        val folders = libraryFolders()
+        var arranged: List<String>? = null
+        render {
+            Home(it)
+            var arranging by remember { mutableStateOf(false) }
+            AppDrawer(
+                apps = libraryApps, labels = emptyMap(),
+                topInset = 46.dp, bottomInset = 24.dp, pickTitle = null,
+                onApp = { _, _ -> }, onAppLongPress = {}, onClose = {},
+                library = folders,
+                arranging = arranging,
+                onArranging = { on -> arranging = on },
+                onArranged = { ids -> arranged = ids },
+            )
+        }
+        fun titleAt(title: String) = compose.onAllNodesWithText(title).fetchSemanticsNodes().first().boundsInRoot.center
+        val from = titleAt(folders[0].title)
+        val to = titleAt(folders[3].title)
+        // held still until it is picked up...
+        compose.onRoot().performTouchInput {
+            down(from)
+            val still = viewConfiguration.longPressTimeoutMillis + 150
+            repeat((still / 25).toInt()) { moveTo(from, delayMillis = 25) }
+        }
+        compose.waitForIdle()
+        // ...then carried, in steps, over the fourth folder
+        val steps = 12
+        for (i in 1..steps) {
+            val p = from + (to - from) * (i / steps.toFloat())
+            compose.onRoot().performTouchInput { moveTo(p) }
+            compose.waitForIdle()
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onRoot().captureRoboImage("screenshots/drawer_arranging.png")
+        assertTrue(compose.onAllNodesWithText("Concluído").fetchSemanticsNodes().isNotEmpty())
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(AppLibrary.moved(folders.map { it.id }, 0, 3), arranged)
+    }
+
     /** How many times a text is on the screen (the next page of the home screen waits beside it). */
     private fun shown(text: String): Int {
         val width = compose.onRoot().fetchSemanticsNode().size.width
@@ -582,6 +628,37 @@ class HomeScreenshotTest {
         val withPage = layout.copy(pages = layout.pages + page)
         render { Home(it, page = withPage.pages.size - 1, model = model(withPage)) }
         compose.onRoot().captureRoboImage("screenshots/more_widgets.png")
+    }
+
+    private fun playerPage(): HomeLayout {
+        var id = 2000L
+        val page = HomePage(
+            listOf(
+                WidgetRow(id++, 0f, 206.7f, listOf(WidgetItem.BuiltIn(id++, WidgetKind.Player))),
+                WidgetRow(
+                    id++, 18f, 146f,
+                    listOf(WidgetItem.BuiltIn(id++, WidgetKind.Media), WidgetItem.BuiltIn(id++, WidgetKind.Battery)),
+                ),
+            ),
+        )
+        return layout.copy(pages = layout.pages + page)
+    }
+
+    /** The big music player, in the colours of the cover of what plays. */
+    @Test
+    fun musicPlayer() {
+        val withPage = playerPage()
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage)) }
+        compose.onRoot().captureRoboImage("screenshots/music_player.png")
+    }
+
+    /** Another cover, paused: the player takes its colours. */
+    @Test
+    fun musicPlayerOtherCover() {
+        val withPage = playerPage()
+        val other = media.copy(title = "Pôr do Sol", artist = "Banda Imaginária", art = otherArt(), isPlaying = false, position = 151_000)
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage), data = data.copy(media = other)) }
+        compose.onRoot().captureRoboImage("screenshots/music_player_other.png")
     }
 
     /** Another wallpaper: the glass and the colours follow it. */

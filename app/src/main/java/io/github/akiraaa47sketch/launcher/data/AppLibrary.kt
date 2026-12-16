@@ -83,6 +83,34 @@ object AppLibrary {
         usage: Map<String, Usage>,
         home: List<String>,
         now: Long,
+        /** The order the user arranged the folders in (see [arranged]). */
+        order: List<String> = emptyList(),
+    ): List<LibraryFolder> = arranged(build(apps, usage, home, now), order)
+
+    /**
+     * [folders] in the order the user arranged them ([order]: their ids, the first
+     * first). Folders that weren't there then (a new category) come after them, in
+     * the order they have; ids of folders that are gone are passed over.
+     */
+    fun arranged(folders: List<LibraryFolder>, order: List<String>): List<LibraryFolder> {
+        if (order.isEmpty() || folders.size < 2) return folders
+        val rank = HashMap<String, Int>(order.size)
+        order.forEachIndexed { i, id -> rank.putIfAbsent(id, i) }
+        // a stable sort: the new folders keep their own order, at the end
+        return folders.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+    }
+
+    /** [ids] with the one at [from] taken out and put at [to]. */
+    fun moved(ids: List<String>, from: Int, to: Int): List<String> {
+        if (from !in ids.indices || to !in ids.indices || from == to) return ids
+        return ids.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
+    private fun build(
+        apps: List<AppInfo>,
+        usage: Map<String, Usage>,
+        home: List<String>,
+        now: Long,
     ): List<LibraryFolder> {
         if (apps.isEmpty()) return emptyList()
         val score = HashMap<String, Float>(apps.size)

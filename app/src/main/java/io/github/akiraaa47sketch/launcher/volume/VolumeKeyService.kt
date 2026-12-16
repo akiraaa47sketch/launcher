@@ -236,6 +236,7 @@ class VolumeKeyService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        running = this
         island?.stop()
         val controller = IslandController(this)
         // the launcher must not fall with the island
@@ -255,6 +256,7 @@ class VolumeKeyService : AccessibilityService() {
     }
 
     private fun stopAll() {
+        if (running === this) running = null
         hide()
         island?.stop()
         island = null
@@ -372,6 +374,24 @@ class VolumeKeyService : AccessibilityService() {
         private const val REPEAT_START_MS = 400L
         private const val REPEAT_MS = 70L
         private const val MAX_REPEATS = 100
+
+        /** The service while it runs: it can lock the screen for the home screen. */
+        @Volatile
+        private var running: VolumeKeyService? = null
+
+        /** Whether the screen can be locked from here (the service is on, Android 9+). */
+        fun canLock(): Boolean = Build.VERSION.SDK_INT >= 28 && running != null
+
+        /**
+         * Locks the screen like the power button (a double tap on the home screen). It
+         * leaves fingerprint and face unlock working, unlike locking as a device admin.
+         * False when it can't: the service is off or Android is older than 9.
+         */
+        fun lockScreen(): Boolean {
+            if (Build.VERSION.SDK_INT < 28) return false
+            val service = running ?: return false
+            return runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }.getOrDefault(false)
+        }
 
         /** Whether the user turned the service on in the accessibility settings. */
         fun isOn(context: Context): Boolean {

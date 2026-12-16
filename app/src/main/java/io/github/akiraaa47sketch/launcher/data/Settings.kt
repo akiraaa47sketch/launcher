@@ -7,6 +7,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.HueShift
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
@@ -130,7 +131,14 @@ data class LauncherSettings(
     val unlockEffect: ScreenEffect = ScreenEffect.Blur,
     /** What pulling down on the home screen opens. */
     val pullDown: PullDown = PullDown.Panel,
+    /** Two quick taps on an empty part of the home screen lock the phone. */
+    val doubleTapLock: Boolean = true,
     val drawerStyle: DrawerStyle = DrawerStyle.Library,
+    /**
+     * The folders of the library in the order the user arranged them (their ids);
+     * empty: the automatic order (the most used first).
+     */
+    val libraryOrder: List<String> = emptyList(),
     /** The volume keys show the launcher's glass bar (like the iPhone) instead of the system one. */
     val volumeHud: Boolean = true,
     val volumeSide: VolumeSide = VolumeSide.Left,
@@ -202,7 +210,9 @@ data class LauncherSettings(
         put("returnEffect", returnEffect.name)
         put("unlockEffect", unlockEffect.name)
         put("pullDown", pullDown.name)
+        put("doubleTapLock", doubleTapLock)
         put("drawerStyle", drawerStyle.name)
+        if (libraryOrder.isNotEmpty()) put("libraryOrder", JSONArray(libraryOrder))
         put("volumeHud", volumeHud)
         put("volumeSide", volumeSide.name)
         put("island", island)
@@ -258,7 +268,11 @@ data class LauncherSettings(
                     },
                     unlockEffect = runCatching { ScreenEffect.valueOf(o.optString("unlockEffect")) }.getOrDefault(d.unlockEffect),
                     pullDown = runCatching { PullDown.valueOf(o.optString("pullDown")) }.getOrDefault(d.pullDown),
+                    doubleTapLock = o.optBoolean("doubleTapLock", d.doubleTapLock),
                     drawerStyle = runCatching { DrawerStyle.valueOf(o.optString("drawerStyle")) }.getOrDefault(d.drawerStyle),
+                    libraryOrder = o.optJSONArray("libraryOrder")?.let { a ->
+                        (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotEmpty) }.distinct()
+                    } ?: d.libraryOrder,
                     volumeHud = o.optBoolean("volumeHud", d.volumeHud),
                     volumeSide = runCatching { VolumeSide.valueOf(o.optString("volumeSide")) }.getOrDefault(d.volumeSide),
                     island = o.optBoolean("island", d.island),

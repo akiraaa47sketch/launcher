@@ -46,6 +46,11 @@ class MainActivity : ComponentActivity() {
      * home screen is shown; many phones keep other apps' windows at 60 Hz otherwise.
      */
     private fun preferHighRefreshRate(enabled: Boolean) {
+        // Android 15+: the system may lower the rate of the window to save battery (some
+        // phones keep the home screen at 60 Hz then): not while 120 Hz is asked for
+        if (Build.VERSION.SDK_INT >= 35) {
+            runCatching { window.isFrameRatePowerSavingsBalanced = !enabled }
+        }
         @Suppress("DEPRECATION")
         val display = (if (Build.VERSION.SDK_INT >= 30) runCatching { display }.getOrNull() else null)
             ?: windowManager.defaultDisplay ?: return

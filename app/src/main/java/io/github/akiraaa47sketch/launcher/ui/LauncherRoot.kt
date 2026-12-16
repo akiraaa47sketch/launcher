@@ -17,6 +17,12 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
@@ -107,6 +113,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -138,6 +145,7 @@ import io.github.akiraaa47sketch.launcher.ui.home.HomeScreen
 import io.github.akiraaa47sketch.launcher.ui.home.HostedContent
 import io.github.akiraaa47sketch.launcher.ui.home.LocalIconVersion
 import io.github.akiraaa47sketch.launcher.ui.home.WidgetData
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.arrange as arrangeGlyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.close
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home as homeGlyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
@@ -154,6 +162,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
 import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import io.github.akiraaa47sketch.launcher.util.SystemActions
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -164,8 +173,32 @@ private data class AppMenu(val app: AppInfo?, val slot: Slot)
 /** Said when the drawer button is taken off the home screen. */
 private const val DRAWER_BUTTON_GONE = "Botão da gaveta removido. Para trazer de volta: Configurações"
 
-/** The drawer opening and closing: quick, with a hint of bounce. */
-private val DrawerSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.0005f)
+/**
+ * The drawer opening: soft, with a hint of bounce at the end. It carries on with the
+ * speed of the finger, and ends below a tenth of a pixel of movement, so the last
+ * frames at 120 Hz don't jump to the end.
+ */
+private val DrawerOpenSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 330f, visibilityThreshold = 0.0001f)
+
+/** The drawer closing: a little quicker, and without bouncing back at the bottom. */
+private val DrawerCloseSpring = spring<Float>(dampingRatio = 1f, stiffness = 400f, visibilityThreshold = 0.0001f)
+
+private fun drawerSpring(open: Boolean) = if (open) DrawerOpenSpring else DrawerCloseSpring
+
+/** The control center opening and closing: quick, with a hint of bounce. */
+private val PanelSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.0005f)
+
+/** The part of the home screen above [bottom] (px): the rest is under the drawer. */
+private class TopPart(private val bottom: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect(0f, 0f, size.width, bottom.coerceIn(0f, size.height)))
+
+    override fun equals(other: Any?) = other is TopPart && other.bottom == bottom
+    override fun hashCode() = bottom.hashCode()
+}
+
+/** Below the top edge of the drawer, its rounded corners still show the home screen. */
+private val DRAWER_CORNER_ROOM = 64.dp
 
 /** Where a new widget goes: below [after] on [page], or where there is room. */
 private data class PickTarget(val page: Int, val after: Long?)
@@ -199,8 +232,9 @@ fun LauncherRoot(vm: LauncherViewModel) {
     // 0 closed .. 1 open: the drawer follows it (and the finger); it is made the first time it is needed
     val drawerProgress = remember { Animatable(if (drawerOpen) 1f else 0f) }
     var drawerComposed by remember { mutableStateOf(drawerOpen) }
+    // the folders of the library being put in another order
+    var arrangingLibrary by remember { mutableStateOf(false) }
     val drawerGrid = rememberLazyGridState()
-    val drawerVelocity = remember { floatArrayOf(0f) }
     var rootHeight by remember { mutableFloatStateOf(1f) }
     var rootWidth by remember { mutableFloatStateOf(0f) }
     // the screen effects: the home screen coming back after an app, or after unlocking (0 → 1)
@@ -232,6 +266,19 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val shownHome = if (shownLayout === home.layout) home else home.copy(layout = shownLayout)
     val pageCount by rememberUpdatedState(shownLayout.pages.size.coerceAtLeast(1))
     val pagerState = rememberPagerState { pageCount }
+
+    // Android 15+: drawing the launcher asks for the fastest refresh rate (120 Hz), even
+    // when no finger is on the screen (an animation started by a button)
+    if (Build.VERSION.SDK_INT >= 35) {
+        DisposableEffect(view, settings.highRefresh) {
+            view.requestedFrameRate = if (settings.highRefresh) {
+                android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            } else {
+                android.view.View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            }
+            onDispose { }
+        }
+    }
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -408,25 +455,29 @@ fun LauncherRoot(vm: LauncherViewModel) {
         if (vm.apps.launch(app, screenBounds, options)) vm.opened(app) else toast("Não foi possível abrir ${app.label}")
     }
 
-    /** Lets the drawer go: it springs open or closed, keeping the speed of the finger (progress/s). */
+    /**
+     * Lets the drawer go: it springs open or closed, keeping the speed of the finger
+     * (progress/s). It starts moving in the frame the finger is lifted, not one later.
+     */
     fun settleDrawer(open: Boolean, velocity: Float) {
-        drawerVelocity[0] = velocity
         if (open != drawerOpen) {
             drawerOpen = open
             if (!open) {
                 pickFor = null
                 focusManager.clearFocus()
             }
-        } else {
-            scope.launch { drawerProgress.animateTo(if (open) 1f else 0f, DrawerSpring, velocity) }
         }
+        scope.launch { drawerProgress.animateTo(if (open) 1f else 0f, drawerSpring(open), velocity) }
     }
 
     LaunchedEffect(drawerOpen) {
         if (drawerOpen) drawerComposed = true
-        val velocity = drawerVelocity[0]
-        drawerVelocity[0] = 0f
-        drawerProgress.animateTo(if (drawerOpen) 1f else 0f, DrawerSpring, velocity)
+        val target = if (drawerOpen) 1f else 0f
+        // already going there (let go by the finger): it isn't started again
+        if (drawerProgress.isRunning && drawerProgress.targetValue == target) return@LaunchedEffect
+        if (drawerProgress.value == target) return@LaunchedEffect
+        // opened by a button, back or home: from where it is, with the speed it has
+        drawerProgress.animateTo(target, drawerSpring(drawerOpen))
     }
 
     /** How far the finger pulls down for the control center to be all open (px). */
@@ -438,14 +489,14 @@ fun LauncherRoot(vm: LauncherViewModel) {
         if (open != panelOpen) {
             panelOpen = open
         } else {
-            scope.launch { panelProgress.animateTo(if (open) 1f else 0f, DrawerSpring, velocity) }
+            scope.launch { panelProgress.animateTo(if (open) 1f else 0f, PanelSpring, velocity) }
         }
     }
 
     LaunchedEffect(panelOpen) {
         val velocity = panelVelocity[0]
         panelVelocity[0] = 0f
-        panelProgress.animateTo(if (panelOpen) 1f else 0f, DrawerSpring, velocity)
+        panelProgress.animateTo(if (panelOpen) 1f else 0f, PanelSpring, velocity)
     }
     val panelHidden by remember { derivedStateOf { panelProgress.value <= 0f } }
 
@@ -467,6 +518,15 @@ fun LauncherRoot(vm: LauncherViewModel) {
             }
             scaleX = scale
             scaleY = scale
+            // what the drawer covers isn't drawn (its glass hides it all): less to draw each frame
+            if (p > 0.001f && visible > 0f) {
+                val drawerTop = (1f - p) * size.height + DRAWER_CORNER_ROOM.toPx()
+                val bottom = size.height / 2f + (drawerTop - translationY - size.height / 2f) / scale
+                if (bottom < size.height) {
+                    shape = TopPart(bottom)
+                    clip = true
+                }
+            }
             // behind the menus and the control center it blurs (it fades a little before Android 12)
             val frost = max(sheetFrost.value, panelProgress.value).coerceIn(0f, 1f)
             if (frost > 0.001f) {
@@ -534,14 +594,36 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
     // ---------------------------------------------------------- screen effects
 
-    /** Gets the home screen ready for [effect] while it can't be seen (it starts from nothing). */
-    fun prepareEntrance(effect: ScreenEffect) {
+    // the screen went off since the home screen was last seen: it comes back as unlocked
+    val wentDark = remember { booleanArrayOf(false) }
+    // the launcher was left (an app was opened): it comes back as after an app
+    val left = remember { booleanArrayOf(false) }
+    // when it was last left (SystemClock.elapsedRealtime)
+    val leftAt = remember { longArrayOf(0L) }
+    // the effect the home screen was got ready for (it waits at its start, unseen), and the
+    // wait for the home screen to be in sight to play it
+    val pendingEffect = remember { arrayOfNulls<ScreenEffect>(1) }
+    val pendingUnlock = remember { booleanArrayOf(false) }
+    val entranceWait = remember { arrayOfNulls<Job>(1) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val windowInfo = LocalWindowInfo.current
+    val keyguard = remember { context.getSystemService(KeyguardManager::class.java) }
+
+    /**
+     * Gets the home screen ready for [effect] while it can't be seen (it starts from
+     * nothing); [unlock]: it plays once the lock screen has gone.
+     */
+    fun prepareEntrance(effect: ScreenEffect, unlock: Boolean) {
+        entranceWait[0]?.cancel()
         entranceEffect = effect
+        pendingEffect[0] = effect.takeIf { it != ScreenEffect.None }
+        pendingUnlock[0] = unlock
         scope.launch { entrance.snapTo(if (effect == ScreenEffect.None) 1f else 0f) }
     }
 
     /** The home screen comes in with [effect]. */
     fun playEntrance(effect: ScreenEffect) {
+        pendingEffect[0] = null
         entranceEffect = effect
         scope.launch {
             if (effect == ScreenEffect.None) {
@@ -553,13 +635,37 @@ fun LauncherRoot(vm: LauncherViewModel) {
         }
     }
 
-    // the screen went off since the home screen was last seen: it comes back as unlocked
-    val wentDark = remember { booleanArrayOf(false) }
-    // the launcher was left (an app was opened): it comes back as after an app
-    val left = remember { booleanArrayOf(false) }
-    // when it was last left (SystemClock.elapsedRealtime)
-    val leftAt = remember { longArrayOf(0L) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    /**
+     * Plays the effect the home screen waits with as soon as it is in sight: its window
+     * has the focus (the lock screen has it while it shows) and the phone says it is
+     * unlocked. Phones tell these in any order, and some say "unlocked" before the home
+     * screen is back, so nothing here waits for one message in particular; and the
+     * home screen is never left at the start of an effect (blurred, dark) for long.
+     */
+    fun playWhenInSight() {
+        if (pendingEffect[0] == null || entranceWait[0]?.isActive == true) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        entranceWait[0] = scope.launch {
+            // the focus means the lock screen is gone (or going); without it, being unlocked
+            // for a moment is enough (the notification shade may be over the home screen)
+            var unlockedSince = 0L
+            while (!windowInfo.isWindowFocused) {
+                val now = SystemClock.uptimeMillis()
+                when {
+                    keyguard?.isKeyguardLocked == true -> unlockedSince = 0L
+                    unlockedSince == 0L -> unlockedSince = now
+                    now - unlockedSince > 500 -> break
+                }
+                delay(32)
+            }
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+            val effect = pendingEffect[0] ?: return@launch
+            wentDark[0] = false
+            left[0] = false
+            playEntrance(effect)
+        }
+    }
+
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
@@ -569,50 +675,49 @@ fun LauncherRoot(vm: LauncherViewModel) {
                     Intent.ACTION_SCREEN_OFF -> if (!left[0] || SystemClock.elapsedRealtime() - leftAt[0] < 2000) {
                         wentDark[0] = true
                         // ready under the lock screen, so that it doesn't show all at once first
-                        prepareEntrance(settings.unlockEffect)
+                        prepareEntrance(settings.unlockEffect, unlock = true)
                     }
-                    Intent.ACTION_USER_PRESENT -> if (wentDark[0] && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                        wentDark[0] = false
-                        left[0] = false
-                        playEntrance(settings.unlockEffect)
-                    }
+                    // some phones keep the home screen resumed while the screen is off
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> playWhenInSight()
                 }
             }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
+    // the window getting the focus back (the lock screen went away)
+    LaunchedEffect(Unit) {
+        snapshotFlow { windowInfo.isWindowFocused }.collect { focused -> if (focused) playWhenInSight() }
+    }
     LifecycleStartEffect(Unit) {
         onStopOrDispose {
             left[0] = true
             leftAt[0] = SystemClock.elapsedRealtime()
-            prepareEntrance(if (wentDark[0]) settings.unlockEffect else settings.returnEffect)
+            if (wentDark[0]) prepareEntrance(settings.unlockEffect, unlock = true)
+            else prepareEntrance(settings.returnEffect, unlock = false)
             // the control center doesn't stay open behind an app
             panelOpen = false
             scope.launch { panelProgress.snapTo(0f) }
         }
     }
     LifecycleResumeEffect(Unit) {
-        val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        val back = pendingEffect[0]
         when {
-            // still under the lock screen: it plays once unlocked
-            wentDark[0] && locked -> Unit
-            wentDark[0] -> {
-                wentDark[0] = false
+            // back from an app: it comes in with the system's animation
+            back != null && !pendingUnlock[0] -> {
                 left[0] = false
-                playEntrance(settings.unlockEffect)
+                playEntrance(back)
             }
-            left[0] -> {
-                left[0] = false
-                playEntrance(settings.returnEffect)
-            }
+            back != null -> playWhenInSight()
+            // anything left half-way (an effect cut short) is finished at once
             entrance.value < 1f && !entrance.isRunning -> scope.launch { entrance.snapTo(1f) }
         }
-        onPauseOrDispose { }
+        onPauseOrDispose { entranceWait[0]?.cancel() }
     }
 
     val actions = remember {
@@ -679,6 +784,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
             override fun mediaPrevious() = vm.media.previous()
             override fun mediaShuffle() = vm.media.toggleShuffle()
             override fun mediaOutput() = vm.media.openOutputSwitcher()
+            override fun mediaSeek(ms: Long) = vm.media.seekTo(ms)
 
             override fun mediaOpen() {
                 if (!vm.media.openPlayer()) toast("Abra um app de música para controlar por aqui")
@@ -694,6 +800,19 @@ fun LauncherRoot(vm: LauncherViewModel) {
             }
 
             override fun swipeDown() = SystemActions.expandNotifications(context)
+
+            override fun doubleTap() {
+                if (!settings.doubleTapLock) return
+                when {
+                    VolumeKeyService.lockScreen() -> haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    Build.VERSION.SDK_INT < 28 -> toast("Bloquear com dois toques precisa do Android 9 ou mais novo")
+                    else -> {
+                        // the lock needs the launcher's accessibility service: the page that tells how
+                        toast("Para bloquear com dois toques, ligue o acesso de acessibilidade do Glass Launcher")
+                        sheet = Sheet.Volume
+                    }
+                }
+            }
 
             override fun panelPull(distance: Float) {
                 if (settings.pullDown != PullDown.Panel) return
@@ -1140,6 +1259,10 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             visible = !drawerHidden,
                             style = settings.drawerStyle,
                             library = library,
+                            arranging = arrangingLibrary,
+                            onArranging = { arrangingLibrary = it },
+                            onArranged = vm::arrangeLibrary,
+                            onResetOrder = if (settings.libraryOrder.isNotEmpty()) vm::resetLibraryOrder else null,
                         )
                     }
                 }
@@ -1248,6 +1371,12 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 menu = null
                                 toast(if (vm.addToHome(app)) "Adicionado à tela inicial" else "Já está na tela inicial")
                             }
+                            if (libraryStyle && pickFor == null) {
+                                SheetRow("Organizar pastas", { arrangeGlyph(it) }, "Mude as pastas da biblioteca de lugar") {
+                                    menu = null
+                                    arrangingLibrary = true
+                                }
+                            }
                         }
                     }
                     if (app != null && app.isApp) {
@@ -1288,7 +1417,17 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             onSettings = { sheet = Sheet.Settings },
                         )
 
-                        Sheet.Appearance -> AppearanceContent(settings, notificationAccess = media.hasAccess, update = vm::updateSettings)
+                        Sheet.Appearance -> AppearanceContent(
+                            settings,
+                            notificationAccess = media.hasAccess,
+                            update = vm::updateSettings,
+                            onArrangeLibrary = {
+                                sheet = null
+                                pickFor = null
+                                arrangingLibrary = true
+                                drawerOpen = true
+                            },
+                        )
 
                         Sheet.Wallpaper -> WallpaperContent(
                             source = remember(wallpaper, systemProblem) { vm.wallpapers.source },

@@ -1,6 +1,28 @@
 package io.github.akiraaa47sketch.launcher.ui.drawer
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
@@ -155,7 +177,35 @@ internal fun LayoutCoordinates.windowRect(): AndroidRect? {
 
 // ------------------------------------------------------------------ folders
 
-/** The folders, two by two, each with its name below. */
+/** A folder of the library carried by the finger, to put it somewhere else. */
+@Stable
+private class FolderDrag(
+    val id: String,
+    /** Where it was in the grid when it was picked up (px, as the grid's layout info has it). */
+    val start: IntOffset,
+    val size: IntSize,
+) {
+    /** How far the finger moved since (px). */
+    var moved by mutableStateOf(Offset.Zero)
+
+    /** Where its middle is now, in the same terms as [start]. */
+    val center: Offset get() = Offset(start.x + moved.x + size.width / 2f, start.y + moved.y + size.height / 2f)
+}
+
+/** The folders slide to their new places like this while one is carried. */
+private val ReflowSpring = spring(dampingRatio = 0.86f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold)
+
+/** A folder put down glides into its place. */
+private val DropSpring = spring(dampingRatio = 0.8f, stiffness = 480f, visibilityThreshold = Offset.VisibilityThreshold)
+
+/**
+ * The folders, two by two, each with its name below.
+ *
+ * Holding a folder (its glass or its name, not one of its apps) picks it up and
+ * starts [arranging]: the folders wiggle, a short hold on any of them picks it up,
+ * and the others make room while it is carried. Where they end up is told to
+ * [onArranged] (their ids, the first first).
+ */
 @Composable
 internal fun LibraryFolders(
     folders: List<LibraryFolder>,
@@ -169,10 +219,153 @@ internal fun LibraryFolders(
     dragSource: AppDragSource?,
     onOpenFolder: (LibraryFolder, Rect) -> Unit,
     modifier: Modifier = Modifier,
+    arranging: Boolean = false,
+    onArranging: (Boolean) -> Unit = {},
+    onArranged: (List<String>) -> Unit = {},
 ) {
     val theme = LocalTheme.current
-    val rise = with(LocalDensity.current) { 36.dp.toPx() }
-    BoxWithConstraints(modifier) {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val rise = with(density) { 36.dp.toPx() }
+    val scope = rememberCoroutineScope()
+
+    // the order shown while a folder is carried (and until the new order comes back saved)
+    var order by remember { mutableStateOf<List<String>?>(null) }
+    var drag by remember { mutableStateOf<FolderDrag?>(null) }
+    // the folder just put down, gliding into its place
+    var dropped by remember { mutableStateOf<String?>(null) }
+    val dropOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    LaunchedEffect(folders) {
+        if (drag == null) order = null
+    }
+    val shown = remember(folders, order) { order?.let { AppLibrary.arranged(folders, it) } ?: folders }
+    val currentShown by rememberUpdatedState(shown)
+    val isArranging by rememberUpdatedState(arranging)
+    val wiggle = if (arranging) rememberInfiniteTransition(label = "wiggle") else null
+    val phase = wiggle?.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(620, easing = LinearEasing)), label = "phase",
+    )
+    // where each folder is (to know which one the finger holds)
+    val places = remember { HashMap<String, LayoutCoordinates>() }
+    val box = remember { arrayOfNulls<LayoutCoordinates>(1) }
+
+    /** Swaps the carried folder with the one under its middle, if any. */
+    fun reflow() {
+        val d = drag ?: return
+        val info = state.layoutInfo
+        val center = d.center
+        val under = info.visibleItemsInfo.firstOrNull { item ->
+            item.key != d.id &&
+                center.x >= item.offset.x && center.x < item.offset.x + item.size.width &&
+                center.y >= item.offset.y && center.y < item.offset.y + item.size.height
+        } ?: return
+        val ids = order ?: currentShown.map { it.id }
+        val moved = AppLibrary.moved(ids, ids.indexOf(d.id), ids.indexOf(under.key as String))
+        if (moved != ids) {
+            // the grid keeps its place by the first folder shown: moving that one would
+            // scroll the grid after it. It stays where it is instead.
+            state.requestScrollToItem(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+            order = moved
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    fun pickUp(id: String) {
+        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (!isArranging) onArranging(true)
+        order = currentShown.map { it.id }
+        dropped = null
+        drag = FolderDrag(id, item.offset, item.size)
+    }
+
+    fun putDown() {
+        val d = drag ?: return
+        val ids = order ?: currentShown.map { it.id }
+        // from where it is now to its place
+        val now = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == d.id }?.offset ?: d.start
+        drag = null
+        dropped = d.id
+        scope.launch {
+            dropOffset.snapTo(Offset(d.start.x + d.moved.x - now.x, d.start.y + d.moved.y - now.y))
+            dropOffset.animateTo(Offset.Zero, DropSpring)
+            if (dropped == d.id) dropped = null
+        }
+        if (ids != folders.map { it.id }) onArranged(ids) else order = null
+    }
+
+    // carried near the top or the bottom, the list scrolls (frame by frame, only while it is there)
+    LaunchedEffect(drag?.id) {
+        if (drag == null) return@LaunchedEffect
+        val edge = with(density) { 72.dp.toPx() }
+        val fastest = with(density) { 14.dp.toPx() }
+        fun speedAt(y: Float): Float {
+            val info = state.layoutInfo
+            val top = info.viewportStartOffset + edge
+            val bottom = info.viewportEndOffset - edge
+            return when {
+                y < top && state.canScrollBackward -> -fastest * ((top - y) / edge).coerceIn(0f, 1f)
+                y > bottom && state.canScrollForward -> fastest * ((y - bottom) / edge).coerceIn(0f, 1f)
+                else -> 0f
+            }
+        }
+        snapshotFlow { drag?.let { speedAt(it.center.y) != 0f } == true }
+            .distinctUntilChanged()
+            .collectLatest { near ->
+                while (near) {
+                    withFrameNanos { }
+                    val d = drag ?: break
+                    val speed = speedAt(d.center.y)
+                    if (speed == 0f) break
+                    if (state.dispatchRawDelta(speed) != 0f) reflow()
+                }
+            }
+    }
+
+    BoxWithConstraints(
+        modifier
+            .onPlaced { box[0] = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    // the apps and the corner of a folder take their own touches (they are consumed)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed) return@awaitEachGesture
+                    val root = box[0]?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val held = places.entries.firstOrNull { (_, c) ->
+                        c.isAttached && root.localBoundingBoxOf(c, clipBounds = false).contains(down.position)
+                    }?.key ?: return@awaitEachGesture
+                    // arranging, a short hold picks a folder up; otherwise a long press
+                    val hold = if (isArranging) 170L else viewConfiguration.longPressTimeoutMillis
+                    val slop = viewConfiguration.touchSlop
+                    // lifted, moved (the list scrolls) or taken by something else before the time: not held
+                    val ended = withTimeoutOrNull(hold) {
+                        var done = false
+                        while (!done) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            done = change == null || !change.pressed || change.isConsumed ||
+                                (change.position - down.position).getDistance() > slop
+                        }
+                        true
+                    }
+                    if (ended != null) return@awaitEachGesture
+                    pickUp(held)
+                    if (drag == null) return@awaitEachGesture
+                    try {
+                        // carried: the touches are taken before the list sees them (it doesn't scroll)
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                .firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            if (!change.pressed) break
+                            drag?.moved = change.position - down.position
+                            reflow()
+                        }
+                    } finally {
+                        putDown()
+                    }
+                }
+            },
+    ) {
         val m = remember(maxWidth) { LibraryMetrics(maxWidth) }
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
@@ -182,24 +375,62 @@ internal fun LibraryFolders(
             horizontalArrangement = Arrangement.spacedBy(m.gap),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            itemsIndexed(folders, key = { _, folder -> folder.id }, contentType = { _, _ -> "folder" }) { index, folder ->
+            itemsIndexed(shown, key = { _, folder -> folder.id }, contentType = { _, _ -> "folder" }) { index, folder ->
+                val id = folder.id
+                val carried = drag?.id == id
                 Column(
-                    Modifier.graphicsLayer {
-                        // row by row while the drawer opens
-                        val row = (index / 2 - state.firstVisibleItemIndex / 2).coerceIn(0, 8)
-                        entrance(progress(), row, rise)
-                    },
+                    Modifier
+                        .zIndex(if (carried || dropped == id) 1f else 0f)
+                        .animateItem(fadeInSpec = null, placementSpec = if (carried) null else ReflowSpring, fadeOutSpec = null)
+                        .onPlaced { places[id] = it }
+                        .graphicsLayer {
+                            // row by row while the drawer opens
+                            val row = (index / 2 - state.firstVisibleItemIndex / 2).coerceIn(0, 8)
+                            entrance(progress(), row, rise)
+                            val d = drag
+                            when {
+                                d != null && d.id == id -> {
+                                    // under the finger, wherever the grid has put its place meanwhile
+                                    val place = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset ?: d.start
+                                    translationX = d.start.x + d.moved.x - place.x
+                                    translationY = d.start.y + d.moved.y - place.y
+                                    scaleX = 1.07f
+                                    scaleY = 1.07f
+                                    alpha = 0.94f
+                                }
+                                dropped == id -> {
+                                    translationX = dropOffset.value.x
+                                    translationY = dropOffset.value.y
+                                }
+                                phase != null -> {
+                                    // a little wiggle, each folder a bit out of step with the others
+                                    val t = (phase.value + (index % 3) * 0.29f + (index % 2) * 0.13f) * 2f * PI.toFloat()
+                                    rotationZ = sin(t) * 1.1f
+                                    translationY = cos(t) * 0.8.dp.toPx()
+                                }
+                            }
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    FolderCard(
-                        folder = folder,
-                        m = m,
-                        hidden = folder.id == openFolder,
-                        onApp = onApp,
-                        onAppLongPress = onAppLongPress,
-                        dragSource = dragSource,
-                        onOpen = { bounds -> onOpenFolder(folder, bounds) },
-                    )
+                    Box {
+                        FolderCard(
+                            folder = folder,
+                            m = m,
+                            hidden = id == openFolder,
+                            onApp = onApp,
+                            onAppLongPress = onAppLongPress,
+                            dragSource = dragSource,
+                            onOpen = { bounds -> onOpenFolder(folder, bounds) },
+                        )
+                        if (arranging) {
+                            // the apps don't open while the folders are being arranged
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+                            )
+                        }
+                    }
                     BasicText(
                         folder.title,
                         style = textStyle(13.5.dp.textSize(), theme.textPrimary, FontWeight.Medium, LabelShadow),

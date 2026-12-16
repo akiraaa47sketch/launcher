@@ -50,7 +50,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -108,11 +110,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val layout: HomeLayout? get() = layoutStore.layout.value
 
     /** The folders of the app library (see [AppLibrary]). */
-    val library: StateFlow<List<LibraryFolder>> = combine(apps.apps, usage.usage, layoutStore.layout) { list, used, layout ->
+    val library: StateFlow<List<LibraryFolder>> = combine(
+        apps.apps,
+        usage.usage,
+        layoutStore.layout,
+        settings.map { it.libraryOrder }.distinctUntilChanged(),
+    ) { list, used, layout, order ->
         withContext(Dispatchers.Default) {
-            AppLibrary.build(list, used, layout?.appKeys ?: emptyList(), System.currentTimeMillis())
+            AppLibrary.build(list, used, layout?.appKeys ?: emptyList(), System.currentTimeMillis(), order)
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** The folders of the library, in the order the user put them ([ids], the first first). */
+    fun arrangeLibrary(ids: List<String>) = updateSettings { it.copy(libraryOrder = ids) }
+
+    /** The folders of the library go back to the automatic order (the most used first). */
+    fun resetLibraryOrder() = updateSettings { it.copy(libraryOrder = emptyList()) }
 
     /** An app was opened from the launcher: it is suggested more in the library. */
     fun opened(app: AppInfo) = usage.opened(app.key)

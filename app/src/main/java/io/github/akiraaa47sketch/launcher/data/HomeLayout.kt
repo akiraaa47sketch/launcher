@@ -61,6 +61,7 @@ enum class WidgetKind(
     Forecast("Previsão", "O clima dos próximos dias", 374.4f, 132f, 100f, 240f),
     Note("Nota", "Um lembrete escrito por você", 180f, 140f, 60f, 340f),
     Spacer("Espaço vazio", "Abre espaço entre os widgets", 374.4f, 40f, 8f, 340f),
+    Player("Player de música", "Grande, nas cores da capa do que está tocando", 374.4f, 206.7f, 170f, 320f),
 }
 
 /** One widget in a row: one of the launcher's own, or another app's widget. */

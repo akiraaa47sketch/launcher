@@ -1115,16 +1115,20 @@ internal class GlassNode(
     }
 
     fun refreshPosition() {
-        val c = coordinates?.takeIf { it.isAttached } ?: return
+        if (readPosition()) invalidateDraw()
+    }
+
+    /** Reads where the glass is on the screen now; true if it moved since the last time. */
+    private fun readPosition(): Boolean {
+        val c = coordinates?.takeIf { it.isAttached } ?: return false
         val p = c.positionInRoot()
         // shown smaller or bigger than it is (a page shrinking): the wallpaper inside follows
         val w = c.size.width.toFloat()
         val s = if (w >= 1f) ((c.localToRoot(Offset(w, 0f)).x - p.x) / w).takeIf { it > 0.05f } ?: 1f else 1f
-        if (p != position || s != layerScale) {
-            position = p
-            layerScale = s
-            invalidateDraw()
-        }
+        if (p == position && s == layerScale) return false
+        position = p
+        layerScale = s
+        return true
     }
 
     private fun masksFor(key: MaskKey): MaskSet? {
@@ -1148,6 +1152,9 @@ internal class GlassNode(
 
     override fun ContentDrawScope.draw() {
         if (size.width >= 1f && size.height >= 1f) {
+            // where it is at this frame (it may have moved with a layer since it was told):
+            // the wallpaper inside lines up with the one behind without lagging a frame
+            readPosition()
             var p = painter
             if (p == null || !p.matches(engine, size, density)) {
                 p = GlassPainter(engine, shape, style, size, density)

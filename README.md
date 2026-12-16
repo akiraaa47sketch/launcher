@@ -43,6 +43,7 @@ Android 8.0 ou mais novo.
 | Deslizar para cima (ou botão ⋮⋮⋮ da gaveta) | Gaveta com todos os apps em pastas e a busca (ela acompanha o dedo) |
 | Deslizar para baixo | Abre a **central de controle** com as notificações (ou a barra do Android, em Configurações) |
 | Deslizar para os lados | Outras páginas |
+| Tocar duas vezes rápido no fundo | **Bloqueia o celular** (apaga a tela, como o botão de ligar; veja abaixo) |
 | Tocar e segurar o fundo | Menu: editar, adicionar widget, papel de parede, aparência, configurações |
 | Tocar e segurar um widget | Entra no modo de edição com esse widget escolhido |
 | Tocar e segurar um app | Trocar, remover, editar a tela, informações do app, desinstalar |
@@ -55,6 +56,13 @@ Os cards também respondem ao toque: relógio → alarmes,
 clima → previsão completa, linha de eventos → agenda, bateria → uso da bateria, música → abre o player
 (com tocar/pausar, anterior, próxima, aleatório e saída de áudio), Google →
 pesquisa, microfone → pesquisa por voz, câmera colorida → Google Lens.
+
+**Dois toques para bloquear** vem ligado e fica em **Configurações → Tela
+inicial**. O Android só deixa um app apagar a tela pelo serviço de
+acessibilidade do launcher (o mesmo da barra de volume em todos os apps,
+**Glass Launcher: volume e ilha**), e só do Android 9 em diante: se ele estiver
+desligado, os dois toques avisam e abrem o passo a passo para ligá-lo. Depois
+de bloquear assim, a digital e o rosto continuam desbloqueando normalmente.
 
 Os widgets são animados: quando a música muda (ou você toca em ⏭ / ⏮), a capa
 e o título deslizam para a próxima; a capa "respira" ao pausar e tocar; no
@@ -78,6 +86,14 @@ duas por linha, como a Biblioteca de Apps do iPhone:
   índice de letras do lado (arraste o dedo nele para pular), ou digite para
   buscar. **Cancelar** (ou voltar) fecha a lista.
 - Segure um app para o menu ou arraste-o para a tela inicial.
+- **Organizar as pastas do seu jeito:** segure uma pasta (no nome ou no vidro,
+  fora dos ícones) e arraste-a para outro lugar; as outras abrem espaço e a
+  lista rola sozinha quando o dedo chega perto da borda. Enquanto organiza, as
+  pastas balançam e basta um toque curto para pegar outra. **Concluído** (ou
+  voltar) termina; **Automática** desfaz e volta à ordem por uso. A ordem
+  fica guardada, e uma categoria nova aparece no fim. Também dá para começar
+  por **Aparência → Apps → Organizar pastas** ou pelo menu de um app da
+  gaveta → **Organizar pastas**.
 - Prefere a gaveta antiga, com todos os apps numa grade? Em **Aparência →
   Apps → Gaveta de apps**, escolha **Grade**.
 
@@ -163,7 +179,8 @@ edição:
 - Sem nada escolhido, a barra tem **Widgets** (adicionar), **Página** (nova
   página), **Fundo** (papel de parede) e **Pronto**.
 
-Widgets do próprio launcher: relógio, clima, bateria, música, pesquisa,
+Widgets do próprio launcher: relógio, clima, bateria, música, **player de
+música** (veja abaixo), pesquisa,
 relógio analógico, **relógio digital** (só as horas, em números grandes), agenda da semana, previsão dos próximos dias, nota (um
 lembrete escrito por você), espaço vazio e linhas de apps. Em **De outros
 apps** aparecem os widgets dos apps instalados (Spotify, Google, Agenda…):
@@ -190,7 +207,9 @@ Segure o fundo → **Aparência**. As mudanças aparecem na hora, atrás do pain
   outros apps** pinta os demais com o desenho do próprio ícone.
 - **Animações:** como as páginas passam (*Deslizar*, *Profundidade* ou
   *Cartas*) e os **efeitos de tela**: como a tela inicial aparece **ao sair de
-  um app** e **ao desbloquear o celular** — *Zoom*, *Desfoque* (entra em foco;
+  um app** e **ao desbloquear o celular** (o efeito de desbloquear espera a
+  tela de bloqueio sair de verdade antes de tocar, então a tela não fica mais
+  parada no meio do efeito, embaçada) — *Zoom*, *Desfoque* (entra em foco;
   no Android 11 ou anterior vira um esmaecer), *Cascata* (os widgets e apps
   sobem um depois do outro), *Círculo* (abre do meio da tela), *Subir*,
   *Esmaecer* ou *Nenhum*. Os pontinhos das páginas acompanham o dedo.
@@ -229,6 +248,20 @@ bloqueada ("configuração restrita") até você liberar. Toque no card de músi
 
 Depois é só dar play no Spotify. Os botões ▶ ⏭ ⏮ do card funcionam mesmo sem
 o acesso.
+
+### Player de música
+
+Em **Widgets → Player de música** há um player grande, da largura da tela, que
+**se pinta com as cores da capa** do que está tocando: o fundo usa as cores
+principais da capa (escurecidas, para o texto ficar legível) com a própria
+capa desfocada por trás, e a barra, o botão ▶ e a borda usam a cor mais viva
+dela. A cada música as cores mudam aos poucos; capas em preto e branco deixam
+o player em tons de cinza. Ele mostra a capa grande (que encolhe um pouco na
+pausa), o nome, o artista, o app que está tocando, o tempo tocado e o que
+falta, e os botões aleatório, anterior, tocar/pausar, próxima e saída de
+áudio. **Arraste o dedo na barra** (ou toque num ponto dela) para pular para
+outra parte da música. Como os outros widgets, a altura e a largura podem ser
+ajustadas no modo de edição.
 
 No card, a música nova entra pelo lado do botão que você tocou, a barra de
 progresso anda suave (e desliza quando a música muda), o ▶ vira ⏸ se
@@ -338,7 +371,12 @@ no seu celular. O desfoque é calculado uma vez só, quando o papel de parede
 muda, então não pesa enquanto você usa; o efeito mais pesado é o **bloom**, que
 pode ser desligado em *Aparência*. A gaveta de apps fica pronta em segundo
 plano logo depois que o launcher abre, com os ícones já carregados: ela abre
-na hora, acompanha o dedo e rola sem recriar nada.
+na hora, acompanha o dedo e rola sem recriar nada. A gaveta segue o dedo pela
+posição na tela (sem tremer quando ela mesma se move), a animação começa no
+mesmo quadro em que você solta, com a velocidade do dedo, e as molas são
+macias e só param quando não há mais nada a mexer. A parte da tela inicial
+coberta pela gaveta não é desenhada, e no Android 15 o launcher também avisa o
+sistema para manter os 120 Hz durante as animações.
 
 ## Permissões (todas opcionais)
 
@@ -348,7 +386,7 @@ na hora, acompanha o dedo e rola sem recriar nada.
 | Agenda | Próximo evento no relógio e o widget de agenda. |
 | Acesso a notificações | Card de música e ilha: ver o que está tocando (Spotify, YouTube Music, Deezer etc.), chamadas, timers e GPS. |
 | Acesso a todos os arquivos (Android 13+) ou Armazenamento (8.1 a 12) | Usar o papel de parede do celular por trás do vidro. |
-| Acessibilidade (Glass Launcher: volume e ilha) | Barra de volume e ilha por cima dos outros apps. Na tela inicial a barra de volume funciona sem isso. |
+| Acessibilidade (Glass Launcher: volume e ilha) | Barra de volume e ilha por cima dos outros apps, e bloquear o celular com dois toques. Na tela inicial a barra de volume funciona sem isso. |
 | Modificar configurações do sistema | Brilho e rotação automática na central de controle. |
 | Acesso ao Não perturbe | O botão Não perturbe da central (com o acesso a notificações ele já funciona). |
 | `WRITE_SECURE_SETTINGS` (dada pelo computador, com adb) | Esconder o pop-up do Android enquanto a ilha mostra as notificações. |
@@ -368,7 +406,8 @@ mesma chave.
 - Testes e capturas de tela (Robolectric + Roborazzi, com dados iguais aos da
   imagem de referência): `./gradlew recordRoborazziDebug` → `app/screenshots/`.
   Inclui testes do layout da tela inicial, das cores do papel de parede, das
-  categorias da gaveta, do volume e dos fluxos do app (menu, adicionar widget,
+  categorias e da ordem das pastas da gaveta, das cores tiradas das capas, do
+  volume e dos fluxos do app (menu, adicionar widget,
   redimensionar e arrastar apps e widgets com um dedo simulado, pastas e busca
   da gaveta, teclas de volume).
 - Papel de parede padrão: `python3 tools/wallpaper/generate_wallpaper.py`

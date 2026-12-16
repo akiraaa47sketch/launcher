@@ -428,17 +428,17 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
 
 /** The song on the card: [id] tells one song from another, the rest is what is shown of it. */
 @Immutable
-private data class Track(val id: String, val title: String, val subtitle: String, val art: ImageBitmap?, val faded: Boolean)
+internal data class Track(val id: String, val title: String, val subtitle: String, val art: ImageBitmap?, val faded: Boolean)
 
 /** A skip button pressed less than this long ago decides from which side the next song comes. */
-private const val SKIP_WINDOW_MS = 6_000L
+internal const val SKIP_WINDOW_MS = 6_000L
 
 /**
  * How the song on the card changes: from the side of the skip button pressed, or in place.
  * The new song comes in over the old one, which only fades once the new one is
  * mostly there: the card is never empty for a moment (that looked like a flicker).
  */
-private fun trackChange(direction: Int): ContentTransform {
+internal fun trackChange(direction: Int): ContentTransform {
     val slide = spring(dampingRatio = 1f, stiffness = 240f, visibilityThreshold = IntOffset.VisibilityThreshold)
     val grow = spring(dampingRatio = 1f, stiffness = 240f, visibilityThreshold = 0.001f)
     val enter = if (direction == 0) {
@@ -479,7 +479,7 @@ private const val STOPPED_SETTLE_MS = 1_200L
  * through both halfway). The same picture again changes nothing.
  */
 @Composable
-private fun CoverSwap(art: ImageBitmap?, alpha: Float, placeholder: @Composable () -> Unit) {
+internal fun CoverSwap(art: ImageBitmap?, alpha: Float, placeholder: @Composable () -> Unit) {
     var under by remember { mutableStateOf(art) }
     var over by remember { mutableStateOf(art) }
     val fade = remember { Animatable(1f) }
@@ -518,7 +518,7 @@ private fun CoverSwap(art: ImageBitmap?, alpha: Float, placeholder: @Composable 
  * the player; and a pause too short to be one (between two songs) doesn't show.
  */
 @Stable
-private class ShownPlaying(private val asked: MutableState<Boolean?>, private val shown: MutableState<Boolean>) {
+internal class ShownPlaying(private val asked: MutableState<Boolean?>, private val shown: MutableState<Boolean>) {
     val playing: Boolean get() = asked.value ?: shown.value
 
     fun tapped() {
@@ -527,7 +527,7 @@ private class ShownPlaying(private val asked: MutableState<Boolean?>, private va
 }
 
 @Composable
-private fun rememberShownPlaying(playing: Boolean): ShownPlaying {
+internal fun rememberShownPlaying(playing: Boolean): ShownPlaying {
     val asked = remember { mutableStateOf<Boolean?>(null) }
     val shown = remember { mutableStateOf(playing) }
     val want = asked.value
@@ -550,6 +550,50 @@ private fun rememberShownPlaying(playing: Boolean): ShownPlaying {
         }
     }
     return remember { ShownPlaying(asked, shown) }
+}
+
+/**
+ * The song the card shows, and what it says of it. A new song waits a moment for the
+ * rest of its details, and a player going quiet for a moment isn't shown.
+ */
+@Composable
+internal fun rememberShownTrack(media: MediaState, sourceLabel: String?): Track {
+    val title: String
+    val subtitle: String
+    when {
+        !media.hasAccess -> {
+            title = "Controle de música"
+            subtitle = "Toque para permitir"
+        }
+        media.remembered -> {
+            title = media.title
+            subtitle = media.artist.ifEmpty { sourceLabel?.let { "Toque ▶ para continuar no $it" } ?: "Toque ▶ para continuar" }
+        }
+        !media.active -> {
+            title = "Nada tocando"
+            subtitle = sourceLabel?.let { "Toque ▶ para tocar $it" } ?: "Toque ▶ para retomar"
+        }
+        else -> {
+            title = media.title
+            subtitle = media.artist
+        }
+    }
+    val trackId = when {
+        !media.hasAccess -> "access"
+        media.title.isNotEmpty() && (media.active || media.remembered) -> "${media.packageName}|${media.title}|${media.artist}"
+        else -> "idle|${media.packageName}"
+    }
+    val track = Track(trackId, title, subtitle, media.art, media.remembered)
+    var shown by remember { mutableStateOf(track) }
+    LaunchedEffect(track) {
+        when {
+            track.id != shown.id -> delay(TRACK_SETTLE_MS)
+            // the player going quiet for a moment (between songs) isn't shown
+            track.faded && !shown.faded -> delay(STOPPED_SETTLE_MS)
+        }
+        shown = track
+    }
+    return shown
 }
 
 @Composable
@@ -606,41 +650,7 @@ fun MediaWidget(
         lag.snapTo(gap)
         lag.animateTo(0f, tween(if (abs(gap) > 0.05f) 520 else 260, easing = FastOutSlowInEasing))
     }
-    val title: String
-    val subtitle: String
-    when {
-        !media.hasAccess -> {
-            title = "Controle de música"
-            subtitle = "Toque para permitir"
-        }
-        media.remembered -> {
-            title = media.title
-            subtitle = media.artist.ifEmpty { sourceLabel?.let { "Toque ▶ para continuar no $it" } ?: "Toque ▶ para continuar" }
-        }
-        !media.active -> {
-            title = "Nada tocando"
-            subtitle = sourceLabel?.let { "Toque ▶ para tocar $it" } ?: "Toque ▶ para retomar"
-        }
-        else -> {
-            title = media.title
-            subtitle = media.artist
-        }
-    }
-    val trackId = when {
-        !media.hasAccess -> "access"
-        media.title.isNotEmpty() && (media.active || media.remembered) -> "${media.packageName}|${media.title}|${media.artist}"
-        else -> "idle|${media.packageName}"
-    }
-    val track = Track(trackId, title, subtitle, media.art, media.remembered)
-    var shownTrack by remember { mutableStateOf(track) }
-    LaunchedEffect(track) {
-        when {
-            track.id != shownTrack.id -> delay(TRACK_SETTLE_MS)
-            // the player going quiet for a moment (between songs) isn't shown
-            track.faded && !shownTrack.faded -> delay(STOPPED_SETTLE_MS)
-        }
-        shownTrack = track
-    }
+    val shownTrack = rememberShownTrack(media, sourceLabel)
     val playButton = rememberShownPlaying(media.isPlaying)
     val playing = playButton.playing
     // the last skip button pressed and when (-1 previous, +1 next)
@@ -801,7 +811,7 @@ fun MediaWidget(
 }
 
 @Composable
-private fun ControlButton(
+internal fun ControlButton(
     centerX: Dp,
     centerY: Dp,
     iconSize: Dp,

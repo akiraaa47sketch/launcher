@@ -308,6 +308,11 @@ class MediaRepository(private val context: Context, private val remembers: Boole
         controller?.transportControls?.skipToPrevious() ?: sendKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
     }
 
+    /** Jumps to [ms] into the song, if the player lets it. */
+    fun seekTo(ms: Long) {
+        controller?.transportControls?.seekTo(ms.coerceAtLeast(0L))
+    }
+
     fun toggleShuffle() {
         val c = controller ?: return
         val on = _state.value.shuffle

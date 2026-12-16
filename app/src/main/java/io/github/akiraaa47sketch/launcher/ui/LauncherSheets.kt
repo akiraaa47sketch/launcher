@@ -28,6 +28,7 @@ import io.github.akiraaa47sketch.launcher.data.WidgetProvider
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassSettings
 import io.github.akiraaa47sketch.launcher.ui.home.PackageIconImage
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyph
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.arrange
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.battery
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.bell
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.calendar
@@ -43,6 +44,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.image
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.island
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.location
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.lock
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.note
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.palette
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.pencil
@@ -94,6 +96,8 @@ fun AppearanceContent(
     settings: LauncherSettings,
     /** The marks of notifications need the access to them. */
     notificationAccess: Boolean = true,
+    /** Opens the library with its folders ready to be moved around. */
+    onArrangeLibrary: () -> Unit = {},
     update: ((LauncherSettings) -> LauncherSettings) -> Unit,
 ) {
     fun glass(change: (GlassSettings) -> GlassSettings) = update { it.copy(glass = change(it.glass)) }
@@ -148,6 +152,19 @@ fun AppearanceContent(
         label = { it.title },
         onSelect = { style -> update { it.copy(drawerStyle = style) } },
     )
+    if (settings.drawerStyle == DrawerStyle.Library) {
+        SheetRow(
+            "Organizar pastas", { arrange(it) },
+            if (settings.libraryOrder.isEmpty()) "Automática: as mais usadas primeiro. Toque para mudar"
+            else "Na sua ordem: toque para mudar",
+            onClick = onArrangeLibrary,
+        )
+        if (settings.libraryOrder.isNotEmpty()) {
+            SheetRow("Ordem automática das pastas", { refresh(it) }, "As mais usadas primeiro") {
+                update { it.copy(libraryOrder = emptyList()) }
+            }
+        }
+    }
     SheetRow("Nomes dos apps", { search(it) }, trailing = { GlassSwitch(settings.showLabels) }) {
         update { it.copy(showLabels = !it.showLabels) }
     }
@@ -280,6 +297,23 @@ fun SettingsContent(
         trailing = { GlassSwitch(drawerButton) },
         onClick = onDrawerButton,
     )
+    SheetRow(
+        "Dois toques para bloquear", { lock(it) },
+        when {
+            !settings.doubleTapLock -> "Desligado"
+            Build.VERSION.SDK_INT < 28 -> "Precisa do Android 9 ou mais novo"
+            volumeEverywhere -> "Toque duas vezes num espaço vazio para apagar a tela"
+            else -> "Falta ligar o acesso de acessibilidade (abaixo)"
+        },
+        trailing = { GlassSwitch(settings.doubleTapLock) },
+    ) { update { it.copy(doubleTapLock = !it.doubleTapLock) } }
+    if (settings.doubleTapLock && !volumeEverywhere && Build.VERSION.SDK_INT >= 28) {
+        SheetRow(
+            "Ligar o acesso para bloquear", { info(it) },
+            "O mesmo acesso da ilha e do volume: toque para ver como",
+            onClick = onVolumeEverywhere,
+        )
+    }
     SheetText("Puxar para baixo na tela inicial abre")
     ChoiceChips(
         options = PullDown.entries,
@@ -559,6 +593,7 @@ fun VolumeContent(isOn: Boolean, onAccessibility: () -> Unit, onAppInfo: () -> U
         SheetText(
             "Aperte os botões de volume em qualquer app: a barra aparece no lado da tela. " +
                 "A ilha fica em volta da câmera, com a música, as chamadas e os timers. " +
+                "Dois toques num espaço vazio da tela inicial bloqueiam o celular. " +
                 "Em câmeras e despertadores os botões continuam com a função normal.",
         )
         Spacer(Modifier.height(8.dp))
@@ -566,9 +601,9 @@ fun VolumeContent(isOn: Boolean, onAccessibility: () -> Unit, onAppInfo: () -> U
         return
     }
     SheetText(
-        "Para a barra de volume e a ilha aparecerem por cima dos outros apps, o Android pede um serviço de " +
-            "acessibilidade. O Glass Launcher só vê os botões de volume e qual app está aberto: " +
-            "ele não lê nada do que aparece na tela.",
+        "Para a barra de volume e a ilha aparecerem por cima dos outros apps (e para bloquear o celular com " +
+            "dois toques na tela inicial), o Android pede um serviço de acessibilidade. O Glass Launcher só vê " +
+            "os botões de volume e qual app está aberto: ele não lê nada do que aparece na tela.",
     )
     SheetRow(
         "1. Ligar \"Glass Launcher: volume e ilha\"", { island(it) },
