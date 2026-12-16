@@ -79,6 +79,7 @@ import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.data.BlockDrop
 import io.github.akiraaa47sketch.launcher.data.DOCK_COUNT
+import io.github.akiraaa47sketch.launcher.data.DRAWER_KEY
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
 import io.github.akiraaa47sketch.launcher.data.HomePage
 import io.github.akiraaa47sketch.launcher.data.MAX_ROW_ITEMS
@@ -137,7 +138,8 @@ enum class DropZone(val title: String) {
 /** Where what is carried would go if the finger was lifted now. */
 @Immutable
 sealed interface DragTarget {
-    data class App(val drop: AppDrop) : DragTarget
+    /** [over]: for a drop onto another app ([AppDrop.Into]), its place as shown. */
+    data class App(val drop: AppDrop, val over: Slot? = null) : DragTarget
     data class Block(val drop: BlockDrop) : DragTarget
     data class Zone(val zone: DropZone) : DragTarget
 }
@@ -179,6 +181,17 @@ class DragSession internal constructor(
     var landing by mutableStateOf(false)
         internal set
 
+    /** The folder the app was dropped into (its key): the ghost flies into it. */
+    var landingKey by mutableStateOf<String?>(null)
+        internal set
+
+    /** The place (as shown) of the app the carried one is held over: they would make a folder. */
+    val folding: Slot?
+        get() = if (landing) null else (target as? DragTarget.App)?.takeIf { it.drop is AppDrop.Into }?.over
+
+    /** The last place the app would have gone to, before it was held over another app. */
+    internal var place: DragTarget? = null
+
     val hiddenItem: Long? = (payload as? DragPayload.Widget)?.item
     val hiddenBlock: Long? = (payload as? DragPayload.Block)?.block
 
@@ -206,8 +219,8 @@ internal sealed interface SpotInfo {
         override val key get() = "item:$item"
     }
 
-    /** The dock; [centers] are the x of its places (px from its left), the last one is the drawer button. */
-    class Dock(val centers: List<Float>) : SpotInfo {
+    /** The dock; [centers] are the x of its places (px from its left), [tile] the size of its tiles (px). */
+    class Dock(val centers: List<Float>, val tile: Float = 0f) : SpotInfo {
         override val key get() = "dock"
     }
 
@@ -261,6 +274,11 @@ class DragController(private val scope: CoroutineScope) {
     private var edgeSide = 0
     private var flipping = false
 
+    // an app held over another: after a moment it would go into it
+    private var intoJob: Job? = null
+    private var intoWaiting: DragTarget.App? = null
+    private var intoReady: DragTarget.App? = null
+
     // -------------------------------------------------------- snapshots
 
     /** The picture of a widget or block, drawn by it and shown as its ghost while it is carried. */
@@ -280,6 +298,7 @@ class DragController(private val scope: CoroutineScope) {
 
     fun start(payload: DragPayload, start: DragStart) {
         if (session != null) return
+        stopInto()
         val base = layout()
         val s = DragSession(
             payload = payload,
@@ -317,17 +336,28 @@ class DragController(private val scope: CoroutineScope) {
         val s = session ?: return
         if (s.landing) return
         stopEdges()
+        stopInto()
         s.landing = true
         val target = s.target
         val after = target?.let { onDrop(s.payload, it) }
+        val into = (target as? DragTarget.App)?.drop as? AppDrop.Into
         when {
             target is DragTarget.Zone -> vanish(s)
+            after != null && into != null -> {
+                // into the folder: made just now, or the one it was dropped on
+                val folder = (after.folders.keys - s.base.folders.keys).firstOrNull() ?: s.base.appAt(into.at)
+                s.landingKey = folder
+                s.hiddenApp = null
+                s.preview = after
+                (folder?.let(after::slotOf) as? Slot.Grid)?.let { showPage(it.page, false) }
+                land(s)
+            }
             after != null -> {
                 s.preview = after
                 landedPage(s, after)?.let { showPage(it, false) }
                 land(s)
             }
-            s.payload is DragPayload.App && s.payload.from == Slot.Drawer -> vanish(s)
+            s.payload is DragPayload.App && s.payload.from.isAway -> vanish(s)
             else -> goBack(s)
         }
     }
@@ -337,9 +367,13 @@ class DragController(private val scope: CoroutineScope) {
         val s = session ?: return
         if (s.landing) return
         stopEdges()
+        stopInto()
         s.landing = true
-        if (s.payload is DragPayload.App && s.payload.from == Slot.Drawer) vanish(s) else goBack(s)
+        if (s.payload is DragPayload.App && s.payload.from.isAway) vanish(s) else goBack(s)
     }
+
+    /** The drawer or a folder: places the ghost can't fly back to (they are closed by now). */
+    private val Slot.isAway: Boolean get() = this == Slot.Drawer || this is Slot.Folder
 
     private fun goBack(s: DragSession) {
         s.target = null
@@ -376,9 +410,12 @@ class DragController(private val scope: CoroutineScope) {
                     s.alpha = 1f - e
                     continue
                 }
-                val scaleTo = min(dest.width / s.size.width, dest.height / s.size.height)
+                // into a folder it gets as small as the apps in it, and fades
+                val into = s.landingKey != null
+                val scaleTo = min(dest.width / s.size.width, dest.height / s.size.height) * if (into) 0.3f else 1f
                 val center = lerp(fromCenter, dest.center, e)
                 s.scale = lerp(fromScale, scaleTo, e)
+                if (into) s.alpha = 1f - e * e
                 s.topLeft = center - Offset(s.size.width / 2f, s.size.height / 2f)
             }
             end(s)
@@ -440,7 +477,7 @@ class DragController(private val scope: CoroutineScope) {
     private fun retarget(s: DragSession) {
         val candidate = when (val p = s.payload) {
             // the finger or the icon over "Remover" (the icon may hang below the finger)
-            is DragPayload.App -> zoneAt(s, s.finger) ?: zoneAt(s, s.center) ?: appTarget(s, p)
+            is DragPayload.App -> (zoneAt(s, s.finger) ?: zoneAt(s, s.center))?.also { stopInto() } ?: appTarget(s, p)
             else -> zoneAt(s, s.finger) ?: blockTarget(s)
         }
         if (candidate == s.candidate && s.preview != null) return
@@ -449,6 +486,13 @@ class DragController(private val scope: CoroutineScope) {
         when (val p = s.payload) {
             is DragPayload.App -> {
                 val drop = (candidate as? DragTarget.App)?.drop
+                if (drop is AppDrop.Into) {
+                    // over another app: the screen stays as it is, that app opens up into a folder
+                    s.target = candidate
+                    if (s.target != before) onTarget()
+                    return
+                }
+                s.place = candidate
                 val move = drop?.let { s.base.withAppMoved(p.app.key, p.from, it, fits) }
                 s.target = if (drop != null && move == null) null else candidate
                 s.preview = (move?.layout ?: s.base).withTrailingPage()
@@ -491,34 +535,55 @@ class DragController(private val scope: CoroutineScope) {
 
     private fun boundsOf(info: SpotInfo): Rect? = spots[info.key]?.bounds
 
-    /** Apps go by the middle of the ghost: the icon is what the finger aims. */
+    /**
+     * Apps go by the middle of the ghost: the icon is what the finger aims. Over an
+     * app, the left half puts it before that app and the right half after it; held
+     * over its middle for a moment, it goes into it (a folder).
+     */
     private fun appTarget(s: DragSession, payload: DragPayload.App): DragTarget? {
         val c = s.center
+        val shown = s.preview ?: s.base
         spots[SpotInfo.Dock(emptyList()).key]?.let { node ->
             val p = node.toLocal(c) ?: return@let
             val size = node.size
-            val centers = (node.info as SpotInfo.Dock).centers
+            val info = node.info as SpotInfo.Dock
+            val centers = info.centers
             val reach = DOCK_REACH_DP * density
             if (centers.isNotEmpty() && p.x in 0f..size.width && p.y in -reach..(size.height + reach)) {
-                val i = centers.indices.minBy { abs(centers[it] - p.x) }
-                return if (i < DOCK_COUNT) DragTarget.App(AppDrop.Dock(i)) else null
+                val i = centers.indices.minBy { abs(centers[it] - p.x) }.coerceAtMost(DOCK_COUNT - 1)
+                val hidden = (s.hiddenApp as? Slot.Dock)?.index ?: -1
+                val over = shown.dock.getOrNull(i)
+                if (over == null || i == hidden) {
+                    stopInto()
+                    return DragTarget.App(AppDrop.Dock(i))
+                }
+                val dx = p.x - centers[i]
+                val dy = p.y - size.height / 2f
+                if (isMiddle(dx, dy, info.tile) && canGoInto(payload, over)) {
+                    val at = s.base.dock.nearestIndexOf(over, i)
+                    if (at != null) return waitInto(s, DragTarget.App(AppDrop.Into(Slot.Dock(at)), over = Slot.Dock(i)))
+                }
+                stopInto()
+                return DragTarget.App(AppDrop.Dock(beside(i, hidden, dx < 0).coerceIn(0, DOCK_COUNT - 1)))
             }
         }
         for (node in spots.values) {
             val info = node.info as? SpotInfo.Grid ?: continue
             // in the px of the grid as laid out (the page may be shown smaller)
             val p = node.toLocal(c) ?: continue
-            val grid = s.base.block(info.block) as? AppGrid ?: continue
+            val base = s.base.block(info.block) as? AppGrid ?: continue
+            val grid = shown.block(info.block) as? AppGrid ?: base
             val g = info.geometry
             if (g.columns <= 0 || g.cellWidth <= 0f) continue
-            val fromHere = (payload.from as? Slot.Grid)?.block == grid.id
-            val count = if (grid.fixed) grid.apps.size else grid.apps.size + if (fromHere) 0 else 1
+            // where the carried app is shown in this grid (-1: elsewhere)
+            val hidden = (s.hiddenApp as? Slot.Grid)?.takeIf { it.block == grid.id }?.index ?: -1
+            val count = if (grid.fixed) grid.apps.size else grid.apps.size + if (hidden >= 0) 0 else 1
             if (count == 0) continue
             val rows = (count + g.columns - 1) / g.columns
             val pitch = (g.rowHeight + g.rowGap).toFloat()
             val top = -g.rowGap / 2f
             var bottom = top + rows * pitch
-            if (!grid.fixed && s.base.pages.getOrNull(info.page)?.blocks?.lastOrNull()?.id == grid.id) {
+            if (!grid.fixed && shown.pages.getOrNull(info.page)?.blocks?.lastOrNull()?.id == grid.id) {
                 // the last grid of a page takes the room below it too
                 boundsOf(SpotInfo.Page(info.page))?.let { page -> node.toLocal(Offset(c.x, page.bottom)) }
                     ?.let { bottom = max(bottom, it.y) }
@@ -527,14 +592,81 @@ class DragController(private val scope: CoroutineScope) {
             val row = ((p.y - top) / pitch).toInt().coerceIn(0, rows - 1)
             val col = ((p.x - g.padding) / g.cellWidth).toInt().coerceIn(0, g.columns - 1)
             val index = row * g.columns + col
-            if (grid.fixed && index >= count) return null
-            return DragTarget.App(AppDrop.Cell(grid.id, index.coerceAtMost(count - 1)))
+            if (grid.fixed && index >= count) {
+                stopInto()
+                return null
+            }
+            val over = grid.apps.getOrNull(index)
+            if (over == null || index == hidden) {
+                stopInto()
+                return DragTarget.App(AppDrop.Cell(grid.id, index.coerceAtMost(count - 1)))
+            }
+            val dx = p.x - (g.padding + (col + 0.5f) * g.cellWidth)
+            val dy = p.y - (row * pitch + g.tile / 2f)
+            if (isMiddle(dx, dy, g.tile) && canGoInto(payload, over)) {
+                val at = base.apps.nearestIndexOf(over, index)
+                if (at != null) {
+                    val into = AppDrop.Into(Slot.Grid(info.page, grid.id, at, grid.fixed))
+                    return waitInto(s, DragTarget.App(into, over = Slot.Grid(info.page, grid.id, index, grid.fixed)))
+                }
+            }
+            stopInto()
+            return DragTarget.App(AppDrop.Cell(grid.id, beside(index, hidden, dx < 0).coerceIn(0, count - 1)))
         }
+        stopInto()
         // room below the last block of a page: a new grid there
         val page = pageAt(c) ?: return null
         val last = s.base.pages.getOrNull(page.page)?.blocks?.lastOrNull() ?: return DragTarget.App(AppDrop.NewGrid(page.page))
         val lastBottom = boundsOf(SpotInfo.Block(page.page, last.id))?.bottom ?: return null
         return if (c.y > lastBottom + FREE_ROOM_DP * density) DragTarget.App(AppDrop.NewGrid(page.page)) else null
+    }
+
+    /** Over the middle of a tile of [tile] px: ([dx], [dy]) from its center. */
+    private fun isMiddle(dx: Float, dy: Float, tile: Float) =
+        tile > 0f && abs(dx) < tile * INTO_REACH && abs(dy) < tile * INTO_REACH
+
+    /** Apps (not folders or the drawer button) go into other apps and folders, not into their own folder. */
+    private fun canGoInto(payload: DragPayload.App, over: String) =
+        payload.app.isApp && over != DRAWER_KEY && over != payload.app.key &&
+            (payload.from as? Slot.Folder)?.folder != over
+
+    /**
+     * The place next to the app at [index]: before it or after it, the carried app
+     * being shown at [hidden] (-1: elsewhere), which moves the others back by one.
+     */
+    private fun beside(index: Int, hidden: Int, before: Boolean): Int {
+        val back = if (hidden in 0 until index) 1 else 0
+        return if (before) index - back else index + 1 - back
+    }
+
+    /** Where [key] is in this list, nearest to [near] (the same app may be there twice). */
+    private fun List<String?>.nearestIndexOf(key: String, near: Int): Int? =
+        indices.filter { this[it] == key }.minByOrNull { abs(it - near) }
+
+    /**
+     * Held over the middle of another app: once it has been there a moment, it would
+     * go into it. Meanwhile nothing changes (the place it had before is kept).
+     */
+    private fun waitInto(s: DragSession, into: DragTarget.App): DragTarget? {
+        if (into == intoReady) return into
+        if (into != intoWaiting) {
+            intoWaiting = into
+            intoReady = null
+            intoJob?.cancel()
+            intoJob = scope.launch {
+                delay(INTO_WAIT_MS)
+                intoReady = into
+                session?.takeIf { it === s && !it.landing && !flipping }?.let(::retarget)
+            }
+        }
+        return s.place.takeIf { it !is DragTarget.Zone }
+    }
+
+    private fun stopInto() {
+        intoJob?.cancel()
+        intoJob = null
+        intoWaiting = null
+        intoReady = null
     }
 
     /** Widgets and blocks go by the finger: between two blocks, or into a row of widgets. */
@@ -589,6 +721,12 @@ class DragController(private val scope: CoroutineScope) {
         const val ZONE_REACH_DP = 10f
         const val DOCK_REACH_DP = 18f
         const val FREE_ROOM_DP = 10f
+
+        /** How near the middle of an app the carried one must be to go into it (of the tile's size, each way). */
+        const val INTO_REACH = 0.3f
+
+        /** How long it waits over an app before it would go into it. */
+        const val INTO_WAIT_MS = 300L
     }
 }
 

@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 class DragDropLayoutTest {
 
     // page 0: rows 1 (clock 2, weather 3), 4 (battery 5, media 6), 7 (search 8), favorites 9
-    // page 1: apps 10, page 2: apps 11; dock x, -, z
+    // page 1: apps 10, page 2: apps 11; dock x, -, z and the drawer button
     private val layout = HomeLayout.build(
         favorites = listOf("a", "b", null, "d", "e", "f", "g", "h"),
         dock = listOf("x", null, "z"),
@@ -80,12 +80,12 @@ class DragDropLayoutTest {
     @Test
     fun theDockShiftsAndSwaps() {
         val shifted = layout.withAppMoved("q1", Slot.Grid(2, 11, 0, false), AppDrop.Dock(0))!!
-        assertEquals(listOf("q1", "x", "z"), shifted.layout.dock)
+        assertEquals(listOf("q1", "x", "z", DRAWER_KEY), shifted.layout.dock)
         assertEquals(Slot.Dock(0), shifted.at)
         val full = shifted.layout
         assertNull(full.withAppMoved("n", Slot.Drawer, AppDrop.Dock(1)))
         val swapped = full.withAppMoved("p1", Slot.Grid(1, 10, 0, false), AppDrop.Dock(1))!!
-        assertEquals(listOf("q1", "p1", "z"), swapped.layout.dock)
+        assertEquals(listOf("q1", "p1", "z", DRAWER_KEY), swapped.layout.dock)
         assertEquals("x", apps(swapped.layout, 10)[0])
     }
 

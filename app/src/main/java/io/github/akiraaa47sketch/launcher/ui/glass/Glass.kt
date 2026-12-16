@@ -40,7 +40,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -59,10 +61,12 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
+import io.github.akiraaa47sketch.launcher.util.Blur
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -95,6 +99,11 @@ data class GlassSettings(
     val bloom: Float = 0f,
     /** Darkens the wallpaper (0 = as it is). */
     val dim: Float = 0f,
+    /**
+     * The glass itself: off, the cards, tiles and panels are plain solid surfaces
+     * (no blurred wallpaper, no lit edges, no bloom).
+     */
+    val enabled: Boolean = true,
 ) {
     val cornerScale: Float get() = 0.25f + 1.5f * corners
 }
@@ -119,6 +128,13 @@ data class GlassStyle(
     /** Lavender light falling on the top part of the glass, and how far down it reaches. */
     val topLight: Float = sheen * 0.9f,
     val topReach: Float = 0.3f,
+    /** The surface it becomes with the glass turned off. */
+    val solid: Color = Color(0xFF261D3D).copy(alpha = 0.94f),
+    /**
+     * Frosted glass (0 = clear): a much blurrier wallpaper behind, a milky haze and a
+     * fine grain, like etched glass. For the panels of settings.
+     */
+    val frost: Float = 0f,
 ) {
     companion object {
         val Card = GlassStyle(
@@ -131,15 +147,19 @@ data class GlassStyle(
             tint = Color(0xFF4A3A72).copy(alpha = 0.32f),
             sheen = 0.05f, rim = 0.55f, litRim = 1f, bevel = 8.dp, bevelAlpha = 0.72f, elevation = 8.dp,
             rimWidth = 1.2.dp, topLight = 0.26f, topReach = 0.62f,
+            solid = Color(0xFF30264B).copy(alpha = 0.96f),
         )
-        val Dock = Card.copy(tint = Color(0xFF3E2C6A).copy(alpha = 0.32f), bevel = 15.dp)
+        val Dock = Card.copy(tint = Color(0xFF3E2C6A).copy(alpha = 0.32f), bevel = 15.dp, solid = Color(0xFF221A37).copy(alpha = 0.92f))
+        /** The panels (settings, menus): frosted glass, the wallpaper behind it a soft blur of colour. */
         val Sheet = GlassStyle(
-            tint = Color(0xFF0E0719).copy(alpha = 0.72f),
-            sheen = 0.04f, rim = 0.6f, litRim = 0.7f, bevel = 18.dp, bevelAlpha = 0.35f, elevation = 0.dp,
+            tint = Color(0xFF120A1F).copy(alpha = 0.6f),
+            sheen = 0.05f, rim = 0.6f, litRim = 0.7f, bevel = 18.dp, bevelAlpha = 0.35f, elevation = 0.dp,
+            solid = Color(0xFF17111F).copy(alpha = 0.98f), frost = 1f,
         )
         val Drawer = GlassStyle(
             tint = Color(0xFF0B0614).copy(alpha = 0.58f),
             sheen = 0.03f, rim = 0.5f, litRim = 0.6f, bevel = 22.dp, bevelAlpha = 0.3f, elevation = 0.dp,
+            solid = Color(0xFF110C1A).copy(alpha = 0.97f),
         )
     }
 }
@@ -194,7 +214,13 @@ internal class ResolvedGlass(style: GlassStyle, settings: GlassSettings, theme: 
     val rimWidth: Dp = style.rimWidth
     val elevation: Dp = style.elevation
     val rimColors: IntArray
-    val bloom: Float = settings.bloom
+    val bloom: Float = if (settings.enabled) settings.bloom else 0f
+
+    /** Glass, or a plain surface ([solid]) when the user turned the glass off. */
+    val enabled: Boolean = settings.enabled
+    val solid: Int = theme(style.solid).toArgb()
+    val solidRim: Int = theme.rimWhite.copy(alpha = 0.13f).toArgb()
+    val frost: Float = style.frost
 
     init {
         fun c(base: Color, a: Float) = base.copy(alpha = (a * rim).coerceIn(0f, 1f)).toArgb()
@@ -226,6 +252,8 @@ class GlassEngine(
     val settings: GlassSettings,
     val theme: ThemeColors,
     private val density: Float,
+    /** A much blurrier copy of [backdrop], smaller, for frosted glass. */
+    internal val frosted: Bitmap? = null,
 ) {
     val cornerScale: Float get() = settings.cornerScale
 
@@ -254,7 +282,7 @@ class GlassEngine(
 
     /** Glow of texts and icons (Android 12+): a blurred copy added on top of them. */
     val contentBloom: RenderEffect? =
-        if (Build.VERSION.SDK_INT >= 31 && settings.bloom > 0.01f) bloomEffect(settings.bloom, density) else null
+        if (Build.VERSION.SDK_INT >= 31 && settings.enabled && settings.bloom > 0.01f) bloomEffect(settings.bloom, density) else null
 
     companion object {
         val Empty = GlassEngine(null, null, null, IntSize.Zero, GlassSettings(), ThemeColors(), 1f)
@@ -296,7 +324,7 @@ val LocalGlassEngine = staticCompositionLocalOf { GlassEngine.Empty }
  * edges and the glow inside them.
  */
 object GlassImages {
-    class Set(val backdrop: Bitmap, val glowLit: Bitmap, val rimLit: Bitmap)
+    class Set(val backdrop: Bitmap, val glowLit: Bitmap, val rimLit: Bitmap, val frosted: Bitmap)
 
     /** [darken] only darkens the glass (so text stays readable on light wallpapers). */
     fun build(blurred: Bitmap, dim: Float, theme: ThemeColors, darken: Float = 0f): Set {
@@ -330,7 +358,10 @@ object GlassImages {
         fun bitmap(px: IntArray) = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
             setPixels(px, 0, w, 0, 0, w, h)
         }
-        return Set(bitmap(base), bitmap(glow), bitmap(rim))
+        val backdrop = bitmap(base)
+        // frosted glass: the same picture blurred much more (it is small: it is soft)
+        val frosted = Blur.blurred(backdrop, targetWidth = 72, radius = 4, passes = 3)
+        return Set(backdrop, bitmap(glow), bitmap(rim), frosted)
     }
 
     private fun argb(r: Float, g: Float, b: Float): Int {
@@ -353,15 +384,21 @@ fun WallpaperBackdrop(
     settings: GlassSettings = GlassSettings(),
     theme: ThemeColors = ThemeColors(),
     glassDarkening: Float = 0f,
+    /**
+     * 0..1, read while drawing: how much the wallpaper turns to frosted glass (behind
+     * the menus and the control center).
+     */
+    frost: () -> Float = { 0f },
     content: @Composable BoxScope.() -> Unit,
 ) {
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    val frosted = remember(blurred) { blurred?.let { runCatching { it.asImageBitmap() }.getOrNull() } }
     val density = LocalDensity.current.density
     val images = remember(blurred, settings.dim, theme, glassDarkening) {
         blurred?.let { GlassImages.build(it, settings.dim, theme, glassDarkening) }
     }
     val engine = remember(images, rootSize, settings, theme, density) {
-        GlassEngine(images?.backdrop, images?.glowLit, images?.rimLit, rootSize, settings, theme, density)
+        GlassEngine(images?.backdrop, images?.glowLit, images?.rimLit, rootSize, settings, theme, density, images?.frosted)
     }
     Box(
         modifier
@@ -379,6 +416,8 @@ fun WallpaperBackdrop(
                     .fillMaxSize()
                     .drawWithContent {
                         drawContent()
+                        val f = frost().coerceIn(0f, 1f)
+                        if (f > 0.001f && frosted != null) drawCropped(frosted, f)
                         if (dim > 0f) drawRect(Color.Black.copy(alpha = dim.coerceIn(0f, 0.9f)))
                     },
             )
@@ -387,6 +426,24 @@ fun WallpaperBackdrop(
             content()
         }
     }
+}
+
+/** Draws [image] over all of this, cut to the same shape (like ContentScale.Crop). */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCropped(image: ImageBitmap, alpha: Float) {
+    val iw = image.width.toFloat()
+    val ih = image.height.toFloat()
+    if (iw <= 0f || ih <= 0f || size.width <= 0f || size.height <= 0f) return
+    val scale = max(size.width / iw, size.height / ih)
+    val sw = size.width / scale
+    val sh = size.height / scale
+    drawImage(
+        image,
+        srcOffset = IntOffset(((iw - sw) / 2f).roundToInt(), ((ih - sh) / 2f).roundToInt()),
+        srcSize = IntSize(sw.roundToInt().coerceIn(1, image.width), sh.roundToInt().coerceIn(1, image.height)),
+        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+        alpha = alpha,
+        filterQuality = FilterQuality.Low,
+    )
 }
 
 // ------------------------------------------------------------------ masks
@@ -747,6 +804,9 @@ private class GlassPainter(
     private var matrixScale = 1f
 
     private val backdropShader = engine.backdrop?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    private val frostShader = engine.frosted?.takeIf { glass.frost > 0f && glass.enabled }
+        ?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    private val frostMatrix = Matrix()
     private val glowShader = engine.glowLit?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
     private val rimShader = engine.rimLit?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
     private val bloomShader = engine.rimLit?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
@@ -759,6 +819,28 @@ private class GlassPainter(
         }
     }
     private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glass.tint }
+
+    /** Frosted glass: the blurrier wallpaper with the tint, a milky haze and a grain over it. */
+    private val frostPaint = frostShader?.let { s ->
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = s
+            colorFilter = PorterDuffColorFilter(glass.tint, PorterDuff.Mode.SRC_OVER)
+        }
+    }
+    private val hazePaint = if (frostPaint != null) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.White.copy(alpha = 0.055f * glass.frost).toArgb() }
+    } else {
+        null
+    }
+    private val grainPaint = if (frostPaint != null) Grain.paint(density, 0.07f * glass.frost) else null
+
+    /** The surface with the glass turned off, and its thin edge. */
+    private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glass.solid }
+    private val solidRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.style = Paint.Style.STROKE
+        strokeWidth = density
+        color = glass.solidRim
+    }
 
     /** The sheen from the top-left and the light falling on the top, in one pass. */
     private val lightPaint: Paint?
@@ -822,14 +904,16 @@ private class GlassPainter(
             null
         }
         val bloom = glass.bloom
+        // without the glass only the shadow is drawn: the other masks are left empty (and cheap)
+        val lit = if (glass.enabled) 1f else 0f
         maskKey = MaskKey(
             w = (w * 4f).roundToInt(),
             h = (h * 4f).roundToInt(),
             radii = radii.map { (it * 4f).roundToInt() },
             bevel = (glass.bevel.value * density * 4f).roundToInt(),
-            bevelAlpha = (glass.bevelAlpha * 1000f).roundToInt(),
+            bevelAlpha = (glass.bevelAlpha * 1000f * lit).roundToInt(),
             rimWidth = (rimWidthPx * 4f).roundToInt(),
-            litRim = (glass.litRim * 1000f).roundToInt(),
+            litRim = (glass.litRim * 1000f * lit).roundToInt(),
             bloomSigma = if (bloom > 0.01f) ((3f + 9f * bloom) * density * 4f).roundToInt() else 0,
             bloomAlpha = if (bloom > 0.01f) ((0.22f + 0.5f * bloom) * 1000f).roundToInt() else 0,
             shadow = (glass.elevation.value * density * 4f).roundToInt(),
@@ -854,6 +938,14 @@ private class GlassPainter(
                 glowShader?.setLocalMatrix(matrix)
                 rimShader?.setLocalMatrix(matrix)
                 bloomShader?.setLocalMatrix(matrix)
+                val back = engine.backdrop
+                val frosted = engine.frosted
+                if (frostShader != null && back != null && frosted != null) {
+                    // the small frosted picture stands for the whole backdrop
+                    frostMatrix.set(matrix)
+                    frostMatrix.preScale(back.width / frosted.width.toFloat(), back.height / frosted.height.toFloat())
+                    frostShader.setLocalMatrix(frostMatrix)
+                }
             }
         }
         val hasBackdrop = engine.backdrop != null && engine.rootSize.width > 0
@@ -862,8 +954,18 @@ private class GlassPainter(
         masks?.shadow?.let {
             drawMask(canvas, it, masks.shadowPad.toFloat(), GlassMasks.BLOOM_SCALE, sx, sy, shadowPaint, masks.shadowEdge)
         }
-        val fill = if (hasBackdrop) backdropPaint ?: tintPaint else tintPaint
+        if (!glass.enabled) {
+            // the glass turned off: a plain surface with a thin edge
+            canvas.drawPath(path, solidPaint)
+            canvas.drawPath(path, solidRimPaint)
+            return
+        }
+        val fill = if (hasBackdrop) frostPaint ?: backdropPaint ?: tintPaint else tintPaint
         canvas.drawPath(path, fill)
+        if (hasBackdrop) {
+            hazePaint?.let { canvas.drawPath(path, it) }
+            grainPaint?.let { canvas.drawPath(path, it) }
+        }
         lightPaint?.let { canvas.drawPath(path, it) }
         if (hasBackdrop && masks != null) {
             glowPaint?.let { drawMask(canvas, masks.glow, 0f, 1, sx, sy, it, masks.glowEdge) }
@@ -919,6 +1021,29 @@ private class GlassPainter(
         part(0, mh - e, mw, mh)
         part(0, e, e, mh - e)
         part(mw - e, e, mw, mh - e)
+    }
+}
+
+/** The fine grain of frosted glass: a small tile of noise, repeated. */
+internal object Grain {
+    private const val SIZE = 96
+
+    private val tile: Bitmap by lazy {
+        val random = java.util.Random(7)
+        val pixels = IntArray(SIZE * SIZE) {
+            // light and dark specks, most of them faint
+            val a = (random.nextFloat().let { it * it } * 255f).roundToInt()
+            if (random.nextBoolean()) (a shl 24) or 0xFFFFFF else a shl 24
+        }
+        Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    }
+
+    /** A paint that lays the grain over a shape, [alpha] strong; a speck is about half a dp. */
+    fun paint(density: Float, alpha: Float): Paint = Paint().apply {
+        shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+            setLocalMatrix(Matrix().apply { setScale(density * 0.55f, density * 0.55f) })
+        }
+        this.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
     }
 }
 
@@ -990,16 +1115,20 @@ internal class GlassNode(
     }
 
     fun refreshPosition() {
-        val c = coordinates?.takeIf { it.isAttached } ?: return
+        if (readPosition()) invalidateDraw()
+    }
+
+    /** Reads where the glass is on the screen now; true if it moved since the last time. */
+    private fun readPosition(): Boolean {
+        val c = coordinates?.takeIf { it.isAttached } ?: return false
         val p = c.positionInRoot()
         // shown smaller or bigger than it is (a page shrinking): the wallpaper inside follows
         val w = c.size.width.toFloat()
         val s = if (w >= 1f) ((c.localToRoot(Offset(w, 0f)).x - p.x) / w).takeIf { it > 0.05f } ?: 1f else 1f
-        if (p != position || s != layerScale) {
-            position = p
-            layerScale = s
-            invalidateDraw()
-        }
+        if (p == position && s == layerScale) return false
+        position = p
+        layerScale = s
+        return true
     }
 
     private fun masksFor(key: MaskKey): MaskSet? {
@@ -1023,6 +1152,9 @@ internal class GlassNode(
 
     override fun ContentDrawScope.draw() {
         if (size.width >= 1f && size.height >= 1f) {
+            // where it is at this frame (it may have moved with a layer since it was told):
+            // the wallpaper inside lines up with the one behind without lagging a frame
+            readPosition()
             var p = painter
             if (p == null || !p.matches(engine, size, density)) {
                 p = GlassPainter(engine, shape, style, size, density)

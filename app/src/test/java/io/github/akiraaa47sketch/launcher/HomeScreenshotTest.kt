@@ -3,6 +3,11 @@ package io.github.akiraaa47sketch.launcher
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.graphicsLayer
+import io.github.akiraaa47sketch.launcher.ui.home.CoverLooks
+import io.github.akiraaa47sketch.launcher.ui.home.DigitalClockWidget
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -12,6 +17,27 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import io.github.akiraaa47sketch.launcher.data.VolumeEvent
+import io.github.akiraaa47sketch.launcher.ui.SettingsContent
+import io.github.akiraaa47sketch.launcher.ui.VolumeContent
+import io.github.akiraaa47sketch.launcher.ui.volume.VolumeBar
+import io.github.akiraaa47sketch.launcher.ui.volume.VolumeHud
+import kotlinx.coroutines.flow.MutableSharedFlow
 import io.github.akiraaa47sketch.launcher.data.AppGrid
 import io.github.akiraaa47sketch.launcher.data.PageEffect
 import io.github.akiraaa47sketch.launcher.data.Slot
@@ -30,6 +56,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextStyle
@@ -45,8 +76,25 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.akiraaa47sketch.launcher.data.AppDrop
+import io.github.akiraaa47sketch.launcher.data.BadgeStyle
+import io.github.akiraaa47sketch.launcher.data.IconTheme
+import io.github.akiraaa47sketch.launcher.data.IslandTap
+import io.github.akiraaa47sketch.launcher.ui.IslandSettingsContent
+import io.github.akiraaa47sketch.launcher.data.VolumeLevels
+import io.github.akiraaa47sketch.launcher.data.VolumeStream
+import io.github.akiraaa47sketch.launcher.ui.home.Badges
+import io.github.akiraaa47sketch.launcher.ui.home.FolderPopup
+import io.github.akiraaa47sketch.launcher.ui.home.LocalBadges
+import io.github.akiraaa47sketch.launcher.ui.home.LocalFolders
+import io.github.akiraaa47sketch.launcher.ui.home.OpenFolder
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
+import io.github.akiraaa47sketch.launcher.data.AppCategories
 import io.github.akiraaa47sketch.launcher.data.AppInfo
+import io.github.akiraaa47sketch.launcher.data.AppLibrary
+import io.github.akiraaa47sketch.launcher.data.DrawerStyle
+import io.github.akiraaa47sketch.launcher.data.LibraryFolder
+import io.github.akiraaa47sketch.launcher.data.Usage
 import io.github.akiraaa47sketch.launcher.data.CalendarState
 import io.github.akiraaa47sketch.launcher.data.ColorMode
 import io.github.akiraaa47sketch.launcher.data.DayForecast
@@ -64,6 +112,7 @@ import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import io.github.akiraaa47sketch.launcher.ui.AppearanceContent
 import io.github.akiraaa47sketch.launcher.ui.drawer.AppDrawer
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
+import io.github.akiraaa47sketch.launcher.ui.glass.GlassMasks
 import io.github.akiraaa47sketch.launcher.ui.glass.WallpaperBackdrop
 import io.github.akiraaa47sketch.launcher.ui.home.BatteryInfo
 import io.github.akiraaa47sketch.launcher.ui.home.EditActions
@@ -82,6 +131,7 @@ import io.github.akiraaa47sketch.launcher.ui.sheets.GlassSheet
 import io.github.akiraaa47sketch.launcher.ui.sheets.SheetRow
 import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,6 +150,12 @@ import java.util.Calendar
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-420dpi")
 class HomeScreenshotTest {
+
+    init {
+        // every piece of glass drawn at once, not on its own thread
+        GlassMasks.synchronous = true
+        CoverLooks.synchronous = true
+    }
 
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -245,6 +301,8 @@ class HomeScreenshotTest {
         pageEffect: PageEffect = PageEffect.Slide,
         /** Part of the way to the next page (-0.5 to 0.5), as in the middle of a swipe. */
         pageOffset: Float = 0f,
+        data: WidgetData = this.data,
+        actions: HomeActions = object : HomeActions {},
     ) {
         HomeScreen(
             model = model,
@@ -253,7 +311,7 @@ class HomeScreenshotTest {
             pagerState = rememberPagerState(initialPage = page, initialPageOffsetFraction = pageOffset) { model.layout.pages.size },
             topInset = 46.dp,
             bottomInset = 24.dp,
-            actions = object : HomeActions {},
+            actions = actions,
             edit = edit,
             editActions = editActions,
             hosted = hosted,
@@ -268,23 +326,233 @@ class HomeScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/home.png")
     }
 
+    /** Another cover: a warm gradient with a ring, unlike the first one. */
+    private fun otherArt(): androidx.compose.ui.graphics.ImageBitmap {
+        val size = 220
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), 0xFFE0563B.toInt(), 0xFF3B1A6B.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 14f
+        paint.color = 0xCCFFE7B0.toInt()
+        canvas.drawCircle(size / 2f, size / 2f, size * 0.28f, paint)
+        return bitmap.asImageBitmap()
+    }
+
+    /** "Próxima" on the music card: the next song comes in from the right while the other leaves. */
+    @Test
+    fun musicSkip() {
+        var playing by mutableStateOf(media)
+        val next = media.copy(title = "Change (In the House of Flies)", artist = "Deftones", art = otherArt(), position = 0)
+        render {
+            Home(
+                it,
+                data = data.copy(media = playing),
+                actions = object : HomeActions {
+                    override fun mediaNext() {
+                        playing = next
+                    }
+                },
+            )
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Próxima").performClick()
+        compose.mainClock.advanceTimeBy(140)
+        compose.onRoot().captureRoboImage("screenshots/music_skip.png")
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Change (In the House of Flies)").assertExists()
+        compose.onNodeWithText("My Own Summer").assertDoesNotExist()
+        compose.onRoot().captureRoboImage("screenshots/music_skipped.png")
+    }
+
+    /** A minute later: the last digit of the clock rolls up, the others stay. */
+    @Test
+    fun clockRoll() {
+        var time by mutableStateOf(now)
+        var battery by mutableStateOf(BatteryInfo(78, false))
+        render { Home(it, data = data.copy(now = time, battery = battery)) }
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            time = now + 60_000L
+            battery = BatteryInfo(79, true)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().captureRoboImage("screenshots/clock_roll.png")
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("21:48").assertExists()
+        compose.onNodeWithText("79%").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/clock_rolled.png")
+    }
+
     @Test
     fun homeSecondPage() {
         render { Home(it, page = 1) }
         compose.onRoot().captureRoboImage("screenshots/home_page2.png")
     }
 
+    /** Apps of every kind, with their folders worked out as on a phone. */
+    private val libraryApps: List<AppInfo> by lazy {
+        val more = listOf(
+            "com.instagram.android" to "Instagram", "com.netflix.mediaclient" to "Netflix",
+            "com.google.android.apps.maps" to "Maps", "com.ubercab" to "Uber", "org.telegram.messenger" to "Telegram",
+            "com.zhiliaoapp.musically" to "TikTok", "com.google.android.gm" to "Gmail", "com.nu.production" to "Nubank",
+            "com.picpay" to "PicPay", "br.com.brainweb.ifood" to "iFood", "com.mercadolibre" to "Mercado Livre",
+            "com.duolingo" to "Duolingo", "com.strava" to "Strava", "com.amazon.kindle" to "Kindle",
+            "com.dts.freefireth" to "Free Fire", "com.roblox.client" to "Roblox", "com.canva.editor" to "Canva",
+            "com.google.android.apps.photos" to "Fotos", "com.google.android.calculator" to "Calculadora",
+            "com.google.android.deskclock" to "Relógio", "com.google.android.apps.docs" to "Drive",
+            "com.waze" to "Waze", "com.airbnb.android" to "Airbnb", "com.shopee.br" to "Shopee",
+            "com.google.android.apps.youtube.music" to "YT Music", "com.calm.android" to "Calm",
+            "com.google.android.apps.classroom" to "Classroom", "org.wikipedia" to "Wikipédia",
+            "com.lemon.lvoverseas" to "CapCut", "com.supercell.clashroyale" to "Clash Royale",
+            "com.example.notas" to "Notas", "com.example.lanterna" to "Lanterna", "com.example.bussola" to "Bússola",
+            "com.example.radio" to "Rádio FM", "com.example.receitas" to "Receitas",
+        ).map { (pkg, label) -> app(pkg, label) }
+        (favorites + dock + more).mapIndexed { i, app ->
+            app.copy(
+                category = AppCategories.of(app.packageName, app.label),
+                // the last ones were installed lately
+                installedAt = now - (60 - i) * 24 * 3600 * 1000L,
+            )
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    private fun libraryFolders(): List<LibraryFolder> {
+        val used = listOf("WhatsApp", "Instagram", "Spotify", "YouTube", "Chrome", "iFood", "Nubank", "Maps")
+        var usage = emptyMap<String, Usage>()
+        used.forEachIndexed { i, label ->
+            val key = libraryApps.first { it.label == label }.key
+            repeat(8 - i) { usage = usage + (key to (usage[key] ?: Usage.None).opened(now - 3600_000L)) }
+        }
+        return AppLibrary.build(libraryApps, usage, layout.appKeys, now)
+    }
+
+    @Composable
+    private fun Library(settings: LauncherSettings, pickTitle: String? = null) {
+        AppDrawer(
+            apps = libraryApps, labels = emptyMap(),
+            topInset = 46.dp, bottomInset = 24.dp, pickTitle = pickTitle,
+            onApp = { _, _ -> }, onAppLongPress = {}, onClose = {},
+            columns = settings.columns, iconScale = settings.iconScale,
+            library = remember { libraryFolders() },
+        )
+    }
+
     @Test
     fun drawer() {
+        render {
+            Home(it)
+            Library(it)
+        }
+        compose.onRoot().captureRoboImage("screenshots/drawer.png")
+    }
+
+    @Test
+    fun drawerGrid() {
         render {
             Home(it)
             AppDrawer(
                 apps = allApps.sortedBy { app -> app.label.lowercase() }, labels = emptyMap(),
                 topInset = 46.dp, bottomInset = 24.dp, pickTitle = null,
                 onApp = { _, _ -> }, onAppLongPress = {}, onClose = {},
+                style = DrawerStyle.Grid,
             )
         }
-        compose.onRoot().captureRoboImage("screenshots/drawer.png")
+        compose.onRoot().captureRoboImage("screenshots/drawer_grid.png")
+    }
+
+    /** Held and carried, a folder of the library goes to another place, and the order is kept. */
+    @Test
+    fun drawerArranging() {
+        val folders = libraryFolders()
+        var arranged: List<String>? = null
+        render {
+            Home(it)
+            var arranging by remember { mutableStateOf(false) }
+            AppDrawer(
+                apps = libraryApps, labels = emptyMap(),
+                topInset = 46.dp, bottomInset = 24.dp, pickTitle = null,
+                onApp = { _, _ -> }, onAppLongPress = {}, onClose = {},
+                library = folders,
+                arranging = arranging,
+                onArranging = { on -> arranging = on },
+                onArranged = { ids -> arranged = ids },
+            )
+        }
+        fun titleAt(title: String) = compose.onAllNodesWithText(title).fetchSemanticsNodes().first().boundsInRoot.center
+        val from = titleAt(folders[0].title)
+        val to = titleAt(folders[3].title)
+        // held still until it is picked up...
+        compose.onRoot().performTouchInput {
+            down(from)
+            val still = viewConfiguration.longPressTimeoutMillis + 150
+            repeat((still / 25).toInt()) { moveTo(from, delayMillis = 25) }
+        }
+        compose.waitForIdle()
+        // ...then carried, in steps, over the fourth folder
+        val steps = 12
+        for (i in 1..steps) {
+            val p = from + (to - from) * (i / steps.toFloat())
+            compose.onRoot().performTouchInput { moveTo(p) }
+            compose.waitForIdle()
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onRoot().captureRoboImage("screenshots/drawer_arranging.png")
+        assertTrue(compose.onAllNodesWithText("Concluído").fetchSemanticsNodes().isNotEmpty())
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(AppLibrary.moved(folders.map { it.id }, 0, 3), arranged)
+    }
+
+    /** How many times a text is on the screen (the next page of the home screen waits beside it). */
+    private fun shown(text: String): Int {
+        val width = compose.onRoot().fetchSemanticsNode().size.width
+        return compose.onAllNodesWithText(text).fetchSemanticsNodes().count {
+            val r = it.boundsInRoot
+            r.width > 0f && r.height > 0f && r.center.x in 0f..width.toFloat()
+        }
+    }
+
+    /** A tap on the small apps of a folder opens it, grown out of its card. */
+    @Test
+    fun drawerFolder() {
+        render {
+            Home(it)
+            Library(it)
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Abrir Social").performClick()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().captureRoboImage("screenshots/drawer_folder_opening.png")
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onRoot().captureRoboImage("screenshots/drawer_folder.png")
+        assertEquals(1, shown("Telegram"))
+    }
+
+    /** Touching the search shows every app by name, with the letters on the side; typing narrows it. */
+    @Test
+    fun drawerSearch() {
+        render {
+            Home(it)
+            Library(it)
+        }
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onRoot().captureRoboImage("screenshots/drawer_list.png")
+        compose.onNodeWithText("Cancelar").assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("ma")
+        compose.mainClock.advanceTimeBy(500)
+        compose.onRoot().captureRoboImage("screenshots/drawer_search.png")
+        assertEquals(1, shown("Maps"))
+        assertEquals(1, shown("Gmail"))
+        assertEquals(0, shown("Netflix"))
     }
 
     @Test
@@ -360,6 +628,37 @@ class HomeScreenshotTest {
         val withPage = layout.copy(pages = layout.pages + page)
         render { Home(it, page = withPage.pages.size - 1, model = model(withPage)) }
         compose.onRoot().captureRoboImage("screenshots/more_widgets.png")
+    }
+
+    private fun playerPage(): HomeLayout {
+        var id = 2000L
+        val page = HomePage(
+            listOf(
+                WidgetRow(id++, 0f, 206.7f, listOf(WidgetItem.BuiltIn(id++, WidgetKind.Player))),
+                WidgetRow(
+                    id++, 18f, 146f,
+                    listOf(WidgetItem.BuiltIn(id++, WidgetKind.Media), WidgetItem.BuiltIn(id++, WidgetKind.Battery)),
+                ),
+            ),
+        )
+        return layout.copy(pages = layout.pages + page)
+    }
+
+    /** The big music player, in the colours of the cover of what plays. */
+    @Test
+    fun musicPlayer() {
+        val withPage = playerPage()
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage)) }
+        compose.onRoot().captureRoboImage("screenshots/music_player.png")
+    }
+
+    /** Another cover, paused: the player takes its colours. */
+    @Test
+    fun musicPlayerOtherCover() {
+        val withPage = playerPage()
+        val other = media.copy(title = "Pôr do Sol", artist = "Banda Imaginária", art = otherArt(), isPlaying = false, position = 151_000)
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage), data = data.copy(media = other)) }
+        compose.onRoot().captureRoboImage("screenshots/music_player_other.png")
     }
 
     /** Another wallpaper: the glass and the colours follow it. */
@@ -448,12 +747,377 @@ class HomeScreenshotTest {
         // a little up, still over its own place: the pages shrink
         compose.runOnIdle { controller.move(spotify.center - Offset(0f, 10f)) }
         compose.waitForIdle()
-        // then over Galeria, where it is now
-        val gallery = tile("Galeria").center
+        // then over the right part of Galeria: it goes after it (over its middle it would go into it)
+        val gallery = tile("Galeria").let { it.center + Offset(it.width * 0.42f, 0f) }
         compose.runOnIdle { controller.move(gallery) }
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/dragging.png")
         val shown = controller.session!!.preview!!.pages[0].blocks.last() as AppGrid
         assertEquals(listOf(0, 1, 3, 4, 5, 2, 6, 7).map { favorites[it].key }, shown.apps)
+    }
+
+    /** The volume keys: the glass bar comes out of the left side, filled as loud as the sound is. */
+    @Test
+    fun volumeBar() {
+        val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)
+        var set = -1f
+        render {
+            Home(it)
+            VolumeHud(
+                events = events,
+                initialLevel = { 0.5f },
+                onSet = { v -> set = v; v },
+                left = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        compose.onNodeWithContentDescription("Volume").assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        events.tryEmit(VolumeEvent(0.62f))
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().captureRoboImage("screenshots/volume_coming.png")
+        compose.mainClock.advanceTimeBy(700)
+        compose.onRoot().captureRoboImage("screenshots/volume.png")
+        val bar = compose.onNodeWithContentDescription("Volume")
+        bar.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0.62f, 0f..1f)))
+        val bounds = bar.fetchSemanticsNode().boundsInRoot
+        val density = compose.density.density
+        // where the iPhone shows it: by the side buttons, a little above the middle
+        assertEquals(11f, bounds.left / density, 1.5f)
+        assertEquals(46f, bounds.width / density, 1.5f)
+        assertEquals(150f, bounds.height / density, 1.5f)
+        assertEquals(0.27f, bounds.top / compose.onRoot().fetchSemanticsNode().size.height, 0.01f)
+
+        // up again at the top: the bar stretches up and comes back
+        events.tryEmit(VolumeEvent(1f, pastEnd = 1))
+        compose.mainClock.advanceTimeBy(110)
+        compose.onRoot().captureRoboImage("screenshots/volume_stretch.png")
+        compose.mainClock.advanceTimeBy(900)
+
+        // the finger moves it down
+        compose.mainClock.autoAdvance = true
+        bar.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, height * 0.1f))
+            moveBy(Offset(0f, height * 0.2f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0.7f, set, 0.03f)
+
+        // and a moment after, it goes away
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(2500)
+        compose.onNodeWithContentDescription("Volume").assertDoesNotExist()
+    }
+
+    /** Over another app (no wallpaper behind): the dark bar, on the right side, almost silent. */
+    @Test
+    fun volumeBarOverApps() {
+        val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)
+        compose.setContent {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFF2F2F5)),
+            ) {
+                BasicText(
+                    "Um app qualquer",
+                    Modifier.align(Alignment.Center),
+                    style = TextStyle(color = Color(0xFF222222), fontSize = 22.sp),
+                )
+                VolumeBar(
+                    events = events,
+                    initialLevel = { 0.2f },
+                    onSet = { it },
+                    left = false,
+                    glass = false,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 240.dp, end = 11.dp),
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        events.tryEmit(VolumeEvent(0.13f))
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/volume_apps.png")
+        events.tryEmit(VolumeEvent(0f))
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/volume_muted.png")
+        compose.onNodeWithContentDescription("Volume")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0f, 0f..1f)))
+    }
+
+    /** The "•••" under the bar opens the other volumes: ring, notifications, alarm, calls. */
+    @Test
+    fun volumePanel() {
+        val events = MutableSharedFlow<VolumeEvent>(extraBufferCapacity = 8)
+        val levels = object : VolumeLevels {
+            val values = mutableMapOf(
+                VolumeStream.Ring to 0.6f,
+                VolumeStream.Notification to 0.45f,
+                VolumeStream.Alarm to 0.8f,
+                VolumeStream.Call to 0.5f,
+            )
+            override fun level(stream: VolumeStream) = values[stream] ?: 0f
+            override fun set(stream: VolumeStream, fraction: Float): Float {
+                values[stream] = fraction
+                return fraction
+            }
+        }
+        render {
+            Home(it)
+            VolumeHud(
+                events = events,
+                initialLevel = { 0.5f },
+                onSet = { v -> v },
+                left = true,
+                modifier = Modifier.fillMaxSize(),
+                levels = levels,
+            )
+        }
+        compose.mainClock.autoAdvance = false
+        events.tryEmit(VolumeEvent(0.62f))
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/volume_more.png")
+        // the bar is where it was, with the "•••" under it
+        val bar = compose.onNodeWithContentDescription("Volume").fetchSemanticsNode().boundsInRoot
+        val density = compose.density.density
+        assertEquals(11f, bar.left / density, 1.5f)
+        assertEquals(46f, bar.width / density, 1.5f)
+        val more = compose.onNodeWithContentDescription("Outros volumes")
+        assertTrue(more.fetchSemanticsNode().boundsInRoot.top > bar.bottom)
+        more.performClick()
+        // (with the clock stopped, the tap's change of state is passed on by hand)
+        compose.runOnUiThread { Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onRoot().captureRoboImage("screenshots/volume_panel.png")
+        for (stream in listOf(VolumeStream.Ring, VolumeStream.Notification, VolumeStream.Alarm, VolumeStream.Call)) {
+            compose.onNodeWithContentDescription(stream.title)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(levels.level(stream), 0f..1f)))
+        }
+        // the alarm set lower
+        compose.onNodeWithContentDescription(VolumeStream.Alarm.title).performSemanticsAction(SemanticsActions.SetProgress) { it(0.3f) }
+        assertEquals(0.3f, levels.level(VolumeStream.Alarm), 0.001f)
+        // the "×" closes it
+        compose.onNodeWithContentDescription("Fechar os outros volumes").performClick()
+        compose.runOnUiThread { Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithContentDescription(VolumeStream.Alarm.title).assertDoesNotExist()
+    }
+
+    /** Câmera and Galeria in a folder named "Fotos", and marks of notifications on WhatsApp, Discord and the folder. */
+    private val folderLayout: HomeLayout by lazy {
+        val camera = favorites[4].key
+        val gallery = favorites[5].key
+        layout.withAppInto(gallery, Slot.Grid(0, layout.pages[0].blocks.last().id, 5, true), AppDrop.Into(Slot.Grid(0, layout.pages[0].blocks.last().id, 4, true)), "Fotos")!!.layout
+            .also { assertTrue(it.folders.values.single().apps == listOf(camera, gallery)) }
+    }
+
+    private val notifications = mapOf("com.whatsapp" to 3, "com.discord" to 12, "com.android.gallery" to 1, "com.google.android.apps.messaging" to 120)
+
+    @Composable
+    private fun WithMarks(style: BadgeStyle, layout: HomeLayout, content: @Composable () -> Unit) {
+        CompositionLocalProvider(
+            LocalFolders provides layout.folders,
+            LocalBadges provides Badges(notifications, style),
+            content = content,
+        )
+    }
+
+    @Test
+    fun foldersAndDots() {
+        render { WithMarks(BadgeStyle.Dot, folderLayout) { Home(it, model = model(folderLayout)) } }
+        compose.onRoot().captureRoboImage("screenshots/folder_dots.png")
+        compose.onNodeWithText("Fotos").assertExists()
+        compose.onNodeWithText("Câmera").assertDoesNotExist()
+        compose.onAllNodesWithContentDescription("3 notificações").assertCountEquals(1)
+    }
+
+    @Test
+    fun countsOnTheIcons() {
+        render { WithMarks(BadgeStyle.Count, folderLayout) { Home(it, model = model(folderLayout)) } }
+        compose.onRoot().captureRoboImage("screenshots/badge_counts.png")
+        compose.onNodeWithText("12").assertExists()
+        compose.onNodeWithText("99+").assertExists()
+    }
+
+    @Test
+    fun anOpenFolder() {
+        val key = folderLayout.folders.keys.single()
+        var renamed: String? = null
+        render { settings ->
+            WithMarks(BadgeStyle.Dot, folderLayout) {
+                Home(settings, model = model(folderLayout))
+                FolderPopup(
+                    open = OpenFolder(key),
+                    model = model(folderLayout),
+                    settings = settings,
+                    topInset = 46.dp,
+                    bottomInset = 24.dp,
+                    onClose = {},
+                    onApp = { _, _ -> },
+                    onAppMenu = { _, _ -> },
+                    onRename = { _, name -> renamed = name },
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().captureRoboImage("screenshots/folder_open.png")
+        compose.onNodeWithText("Câmera").assertExists()
+        compose.onNodeWithText("Galeria").assertExists()
+        // its name can be changed right there
+        compose.onNode(hasSetTextAction()).performTextReplacement("Câmera e fotos")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        assertEquals("Câmera e fotos", renamed)
+    }
+
+    @Test
+    fun themedIcons() {
+        val settings = LauncherSettings(colorMode = ColorMode.Cyan, themedIcons = true)
+        val color = ThemeColors(settings.colorMode.shift(WallpaperTone.analyze(originalWallpaper()))).themedIcon.toArgb()
+        FakeIcons.theme = IconTheme(on = true, all = true, color = color)
+        try {
+            render(settings) { Home(it) }
+            compose.onRoot().captureRoboImage("screenshots/themed_icons.png")
+        } finally {
+            FakeIcons.theme = IconTheme()
+        }
+    }
+
+    /** The island and volume parts of the settings, and how to turn them on over the other apps. */
+    @Test
+    fun volumeSettings() {
+        val settings = LauncherSettings()
+        var guide by mutableStateOf(false)
+        var islandPage = false
+        render(settings) {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                if (guide) {
+                    VolumeContent(isOn = false, onAccessibility = {}, onAppInfo = {})
+                } else {
+                    SettingsContent(
+                        settings = settings, update = {}, useLocation = false, city = "Itapetininga",
+                        musicAccess = true, onLocation = {}, onCity = {}, onMusic = {}, onCalendar = {},
+                        hasCalendar = true, onDefaultHome = {}, onUpdate = {},
+                        onVolumeEverywhere = { guide = true },
+                        onIsland = { islandPage = true },
+                    )
+                }
+            }
+        }
+        // the island: a row that opens its own page
+        compose.onNodeWithText("Ilha estilo iPhone").performScrollTo()
+        compose.onNodeWithText("Falta ligar o acesso: toque para ver").assertExists()
+        compose.onNodeWithText("Ilha estilo iPhone").performClick()
+        assertTrue(islandPage)
+        compose.onNodeWithText("Volume estilo iPhone").assertExists()
+        compose.onNodeWithText("Esquerda").assertExists()
+        compose.onNodeWithText("Em todos os apps").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/volume_settings.png")
+        compose.onNodeWithText("Em todos os apps").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/volume_guide.png")
+        compose.onNodeWithText("1. Ligar \"Glass Launcher: volume e ilha\"").assertExists()
+        compose.onNodeWithText("2. Se aparecer \"configuração restrita\"").assertExists()
+    }
+
+    /** The island's own page of settings, from the top to the bottom. */
+    @Test
+    fun islandSettings() {
+        val settings = LauncherSettings()
+        render(settings) {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                IslandSettingsContent(
+                    settings = settings, update = {}, serviceOn = false, notificationAccess = true,
+                    onService = {}, onAccess = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Ligada, mas falta o acesso abaixo").assertExists()
+        compose.onNodeWithText(IslandTap.Expand.title).assertExists()
+        compose.onRoot().captureRoboImage("screenshots/island_settings.png")
+        compose.onNodeWithText("Fones de ouvido").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/island_settings_2.png")
+        compose.onNodeWithText("Voltar ao padrão").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/island_settings_3.png")
+    }
+
+    /** The control center pulled down over the home screen, with notifications. */
+    @Test
+    fun controlCenter() {
+        val notices = listOf(
+            io.github.akiraaa47sketch.launcher.island.Notice(
+                key = "1", packageName = "com.whatsapp", app = "WhatsApp", title = "Ana",
+                text = "Chego em 10 minutos!", postedAt = now - 4 * 60_000L,
+            ),
+            io.github.akiraaa47sketch.launcher.island.Notice(
+                key = "2", packageName = "com.google.android.gm", app = "Gmail", title = "Fatura de dezembro",
+                text = "Sua fatura já está disponível.", postedAt = now - 2 * 3600_000L,
+            ),
+        )
+        val quick = io.github.akiraaa47sketch.launcher.data.QuickState(
+            wifi = true, bluetooth = true, hasTorch = true, brightness = 0.6f, canWriteSettings = true,
+        )
+        render {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                renderEffect = androidx.compose.ui.graphics.BlurEffect(50f, 50f, androidx.compose.ui.graphics.TileMode.Decal)
+            }) { Home(it) }
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
+            io.github.akiraaa47sketch.launcher.ui.panel.ControlCenter(
+                data = io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterData(
+                    now = now, is24h = true, battery = BatteryInfo(78, false), quick = quick,
+                    media = media, notices = notices, hasAccess = true,
+                ),
+                actions = object : io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions {},
+                progress = { 1f },
+                topInset = 46.dp,
+                bottomInset = 24.dp,
+            )
+        }
+        compose.onNodeWithText("Ana").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/control_center.png")
+    }
+
+    /** The digital clock widget: only the time, large. */
+    @Test
+    fun digitalClock() {
+        render {
+            Box(Modifier.fillMaxSize().padding(top = 120.dp, start = 16.dp, end = 16.dp)) {
+                DigitalClockWidget(now, true, {}, Modifier.fillMaxWidth().height(150.dp))
+            }
+        }
+        compose.onRoot().captureRoboImage("screenshots/digital_clock.png")
+    }
+
+    /** The glass turned off: solid, plain cards and tiles. */
+    @Test
+    fun glassOff() {
+        val settings = LauncherSettings().let { it.copy(glass = it.glass.copy(enabled = false)) }
+        render(settings) { Home(it) }
+        compose.onRoot().captureRoboImage("screenshots/glass_off.png")
+    }
+
+    /** The settings sheet: frosted, over the blurred home screen. */
+    @Test
+    fun frostedSettings() {
+        val settings = LauncherSettings()
+        render(settings) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                renderEffect = androidx.compose.ui.graphics.BlurEffect(50f, 50f, androidx.compose.ui.graphics.TileMode.Decal)
+            }) { Home(it) }
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                IslandSettingsContent(
+                    settings = settings, update = {}, serviceOn = true, notificationAccess = true,
+                    onService = {}, onAccess = {},
+                )
+            }
+        }
+        compose.onRoot().captureRoboImage("screenshots/frosted_settings.png")
+        compose.onNodeWithText("Posição (altura na tela)").performScrollTo()
+        compose.onRoot().captureRoboImage("screenshots/island_position.png")
     }
 }

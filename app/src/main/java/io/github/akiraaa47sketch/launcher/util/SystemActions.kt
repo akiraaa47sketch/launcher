@@ -8,12 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.annotation.RequiresApi
 import io.github.akiraaa47sketch.launcher.media.MediaListenerService
+import io.github.akiraaa47sketch.launcher.volume.VolumeKeyService
 
 /** Intents to other apps and system screens, each with fallbacks. */
 object SystemActions {
@@ -104,6 +106,17 @@ object SystemActions {
         }
         context.tryStart(
             *listOfNotNull(detail, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)).toTypedArray(),
+        )
+    }
+
+    /** The accessibility settings, with the volume service highlighted where the phone supports it. */
+    fun openAccessibility(context: Context) {
+        val component = ComponentName(context, VolumeKeyService::class.java).flattenToString()
+        context.tryStart(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .putExtra(":settings:fragment_args_key", component)
+                .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", component) }),
+            Intent(Settings.ACTION_SETTINGS),
         )
     }
 

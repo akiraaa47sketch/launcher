@@ -3,7 +3,6 @@ package io.github.akiraaa47sketch.launcher.ui.home
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.LaunchedEffect
@@ -142,7 +141,12 @@ data class HomeModel(
     val layout: HomeLayout = HomeLayout(),
     val apps: Map<String, AppInfo> = emptyMap(),
 ) {
-    fun app(key: String?): AppInfo? = key?.let(apps::get)
+    /** The folders, shown and moved like apps. */
+    private val folderApps: Map<String, AppInfo> by lazy {
+        layout.folders.mapValues { (key, folder) -> AppInfo.folder(key, folder.name) }
+    }
+
+    fun app(key: String?): AppInfo? = key?.let { apps[it] ?: folderApps[it] }
     fun label(app: AppInfo) = layout.labels[app.key] ?: app.label
 }
 
@@ -190,8 +194,23 @@ interface HomeActions {
     fun mediaOutput() {}
     fun mediaOpen() {}
     fun mediaGrantAccess() {}
+    /** Jumps to [ms] into the song. */
+    fun mediaSeek(ms: Long) {}
     fun homeMenu() {}
+    /** Two quick taps on an empty part of the home screen. */
+    fun doubleTap() {}
     fun swipeDown() {}
+
+    /** A swipe down pulls the control center: [distance] px so far. */
+    fun panelPull(distance: Float) {}
+
+    /**
+     * ...and lets it go at [velocity] px/s (positive: down); [far] when it went far
+     * enough to count as a swipe.
+     */
+    fun panelRelease(distance: Float, velocity: Float, far: Boolean) {
+        if (far) swipeDown()
+    }
     fun editNote(item: Long) {}
 
     /** Long press on a widget: edit the home screen with it selected. */
@@ -227,8 +246,14 @@ typealias HostedContent = @Composable (item: WidgetItem.Hosted, modifier: Modifi
 private const val REF_WIDTH = 411f
 private const val REF_CONTENT_HEIGHT = 914f - 46f - 24f
 private const val GRID_MARGIN = 8.9f
-private const val TILE = 64f
-private const val LABEL_AREA = 24f
+internal const val TILE = 64f
+internal const val LABEL_AREA = 24f
+
+/** The scale of the home screen on a screen of this size (dp), from the reference phone. */
+internal fun homeMetrics(width: Dp, height: Dp, topInset: Dp, bottomInset: Dp): Metrics {
+    val ux = width.value / REF_WIDTH
+    return Metrics(ux, min(ux, (height - topInset - bottomInset).value / REF_CONTENT_HEIGHT))
+}
 private const val ROW_PITCH = 110f
 private const val DOCK_HEIGHT = 90f
 
@@ -273,42 +298,63 @@ fun HomeScreen(
         }
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val ux = maxWidth.value / REF_WIDTH
-        val uy = min(ux, (maxHeight - topInset - bottomInset).value / REF_CONTENT_HEIGHT)
-        val metrics = Metrics(ux, uy)
+        val metrics = homeMetrics(maxWidth, maxHeight, topInset, bottomInset)
         val currentActions by rememberUpdatedState(actions)
         val currentEdit by rememberUpdatedState(editActions)
         val editing = edit != null
+        val cascade = LocalCascade.current
+        // where the home screen is: the finger is followed on the screen, not on the home screen
+        // (it shrinks while the drawer comes, which would make the drawer lag behind the finger)
+        val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
         CompositionLocalProvider(LocalMetrics provides metrics) {
             Column(
                 Modifier
                     .fillMaxSize()
+                    .onPlaced { place[0] = it }
                     .pointerInput(editing) {
                         if (editing) {
                             detectTapGestures { currentEdit.select(null, null) }
                         } else {
-                            detectTapGestures(onLongPress = { currentActions.homeMenu() })
+                            detectTapGestures(
+                                onDoubleTap = { currentActions.doubleTap() },
+                                onLongPress = { currentActions.homeMenu() },
+                            )
                         }
                     }
                     .pointerInput(editing) {
                         if (editing) return@pointerInput
                         var total = 0f
+                        // the finger's height on the screen at the last event (NaN: none yet)
+                        var lastY = Float.NaN
                         val tracker = VelocityTracker()
+                        fun screenY(position: Offset): Float =
+                            place[0]?.takeIf { it.isAttached }?.localToRoot(position)?.y ?: position.y
                         detectVerticalDragGestures(
                             onDragStart = {
                                 total = 0f
+                                lastY = Float.NaN
                                 tracker.resetTracking()
                             },
                             onDragEnd = {
                                 val velocity = tracker.calculateVelocity().y
-                                if (total < 0f) currentActions.drawerRelease(-total, velocity)
-                                else if (total > 56.dp.toPx()) currentActions.swipeDown()
+                                if (total < 0f) {
+                                    currentActions.drawerRelease(-total, velocity)
+                                } else {
+                                    currentActions.panelRelease(total, velocity, far = total > 56.dp.toPx())
+                                }
                             },
-                            onDragCancel = { if (total < 0f) currentActions.drawerRelease(-total, 0f) },
+                            onDragCancel = {
+                                if (total < 0f) currentActions.drawerRelease(-total, 0f)
+                                else currentActions.panelRelease(0f, 0f, far = false)
+                            },
                             onVerticalDrag = { change, amount ->
-                                total += amount
-                                tracker.addPosition(change.uptimeMillis, change.position)
+                                val y = screenY(change.position)
+                                // the first move brings the part past the touch slop
+                                total += if (lastY.isNaN()) amount else y - lastY
+                                lastY = y
+                                tracker.addPosition(change.uptimeMillis, Offset(0f, y))
                                 currentActions.drawerPull((-total).coerceAtLeast(0f))
+                                currentActions.panelPull(total.coerceAtLeast(0f))
                             },
                         )
                     },
@@ -320,7 +366,7 @@ fun HomeScreen(
                         .weight(1f)
                         .fillMaxWidth()
                         .onSizeChanged { size ->
-                            onCapacity((with(density) { size.height.toDp() } - topGap).value / uy)
+                            onCapacity((with(density) { size.height.toDp() } - topGap).value / metrics.uy)
                         }
                         .graphicsLayer {
                             val shrink = 1f - SPRING_LOAD_SHRINK * springLoad.value
@@ -339,9 +385,9 @@ fun HomeScreen(
                             .dragSpot(drag, SpotInfo.Page(page)),
                     ) {
                         Spacer(Modifier.layoutId("top").height(topGap))
-                        blocks.forEach { block ->
+                        blocks.forEachIndexed { index, block ->
                             key(block.id) {
-                                Box(Modifier.layoutId(block.id).padding(top = metrics.y(block.gap))) {
+                                Box(Modifier.layoutId(block.id).padding(top = metrics.y(block.gap)).cascadeIn(cascade, index)) {
                                     when (block) {
                                         is WidgetRow -> WidgetRowView(block, page, model.layout, data, actions, edit, editActions, hosted, drag)
                                         is AppGrid -> AppGridView(block, page, model, settings, actions, edit, editActions, drag)
@@ -354,13 +400,15 @@ fun HomeScreen(
                 }
                 PageDots(
                     count = pagerState.pageCount,
-                    current = pagerState.currentPage,
+                    position = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(metrics.y(14f)),
                 )
                 Spacer(Modifier.height(metrics.y(20.4f)))
-                BottomBar(edit, model, settings, pagerState.currentPage, actions, editActions, drag)
+                Box(Modifier.fillMaxWidth().cascadeIn(cascade, Int.MAX_VALUE)) {
+                    BottomBar(edit, model, settings, pagerState.currentPage, actions, editActions, drag)
+                }
                 Spacer(Modifier.height(max(bottomInset, 8.dp) + metrics.y(0.5f)))
             }
         }
@@ -579,10 +627,25 @@ private fun WidgetView(
                 )
                 WidgetKind.Search -> SearchBar(actions::openSearch, actions::openVoice, actions::openLens, fill)
                 WidgetKind.AnalogClock -> AnalogClockWidget(data.now, actions::openClock, fill)
+                WidgetKind.DigitalClock -> DigitalClockWidget(data.now, data.is24h, actions::openClock, fill)
                 WidgetKind.Agenda -> AgendaWidget(data.agenda, data.hasCalendar, data.now, actions::openCalendar, fill)
                 WidgetKind.Forecast -> ForecastWidget(data.weather, actions::weatherClick, fill)
                 WidgetKind.Note -> NoteWidget(item.text, { actions.editNote(item.id) }, fill)
                 WidgetKind.Spacer -> Box(fill)
+                WidgetKind.Player -> PlayerWidget(
+                    media = data.media,
+                    sourceLabel = data.mediaSourceLabel,
+                    liveProgress = data.liveProgress && !editing,
+                    onPlayPause = actions::mediaPlayPause,
+                    onNext = actions::mediaNext,
+                    onPrevious = actions::mediaPrevious,
+                    onShuffle = actions::mediaShuffle,
+                    onOutput = actions::mediaOutput,
+                    onOpen = actions::mediaOpen,
+                    onGrantAccess = actions::mediaGrantAccess,
+                    onSeek = actions::mediaSeek,
+                    modifier = fill,
+                )
             }
         }
     }
@@ -608,7 +671,11 @@ private fun AppGridView(
     val session = drag?.session
     val hiddenIndex = (session?.hiddenApp as? Slot.Grid)?.takeIf { it.block == grid.id }?.index ?: -1
     val carried = session?.hiddenBlock == grid.id
+    // the app held over another one, to make a folder
+    val folding = (session?.folding as? Slot.Grid)?.takeIf { it.block == grid.id }?.index ?: -1
+    val landingKey = session?.landingKey
     val geometry = remember { GridGeometry() }
+    geometry.tile = with(LocalDensity.current) { tile.toPx() }
     val snapshot = remember(drag, grid.id) { drag?.snapshot(grid.id) }
     Box(
         Modifier
@@ -634,6 +701,7 @@ private fun AppGridView(
                 key(id) {
                     val slot = Slot.Grid(page, grid.id, index, grid.fixed)
                     val hidden = index == hiddenIndex
+                    val landing = landingKey != null && key == landingKey
                     Box(
                         Modifier
                             .layoutId(id)
@@ -654,7 +722,8 @@ private fun AppGridView(
                                 },
                                 onLongClick = { actions.appMenu(app, slot) },
                                 dragSource = drag?.let { d -> AppDragSource { a, start -> d.start(DragPayload.App(a, slot), start) } },
-                                tileModifier = if (hidden) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier,
+                                tileModifier = if (hidden || landing) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier,
+                                folding = index == folding,
                             )
                         }
                     }
@@ -976,33 +1045,35 @@ private fun IconAction(
 
 // ------------------------------------------------------------- dots, dock
 
+/**
+ * The page dots. They follow the finger: while the pages slide, the long dot
+ * stretches from one page to the next instead of jumping half-way.
+ */
 @Composable
-private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
+private fun PageDots(count: Int, position: () -> Float, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
-    Row(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(m.s(7.2f), Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (count > 1) {
-            repeat(count) { i ->
-                val color by animateColorAsState(
-                    if (i == current) theme.textPrimary else theme.textPrimary.copy(alpha = 0.2f),
-                    label = "dot",
-                )
-                val width by animateDpAsState(
-                    if (i == current) m.s(7.2f) * 2f else m.s(7.2f),
-                    spring(dampingRatio = 0.7f, stiffness = 500f),
-                    label = "dotWidth",
-                )
-                Box(
-                    Modifier
-                        .size(width, m.s(7.2f))
-                        .clip(CircleShape)
-                        .background(color),
-                )
-            }
+    if (count <= 1) {
+        Box(modifier)
+        return
+    }
+    val dot = m.s(7.2f)
+    Canvas(modifier) {
+        val d = dot.toPx()
+        val at = position()
+        val near = FloatArray(count) { i -> (1f - abs(at - i)).coerceIn(0f, 1f) }
+        val total = count * d + near.sum() * d + d * (count - 1)
+        var x = (size.width - total) / 2f
+        val y = (size.height - d) / 2f
+        for (i in 0 until count) {
+            val width = d + d * near[i]
+            drawRoundRect(
+                theme.textPrimary.copy(alpha = 0.2f + 0.8f * near[i]),
+                Offset(x, y),
+                androidx.compose.ui.geometry.Size(width, d),
+                CornerRadius(d / 2f),
+            )
+            x += width + d
         }
     }
 }
@@ -1010,23 +1081,27 @@ private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 @Composable
 private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActions, drag: DragController?) {
     val m = LocalMetrics.current
-    val theme = LocalTheme.current
     val density = LocalDensity.current
     val dockStart = 14.7f
     val centers = remember(m) { (0..3).map { with(density) { m.x(columnCenter(it) - dockStart).toPx() } } }
-    val hiddenIndex = (drag?.session?.hiddenApp as? Slot.Dock)?.index ?: -1
+    val session = drag?.session
+    val hiddenIndex = (session?.hiddenApp as? Slot.Dock)?.index ?: -1
+    val folding = (session?.folding as? Slot.Dock)?.index ?: -1
+    val landingKey = session?.landingKey
+    val tile = m.s(58f * settings.iconScale.coerceAtMost(1.1f))
+    val tilePx = with(density) { tile.toPx() }
     GlassBox(
         modifier = Modifier
             .padding(start = m.x(dockStart), end = m.x(15f))
             .fillMaxWidth()
             .height(m.y(DOCK_HEIGHT))
-            .dragSpot(drag, SpotInfo.Dock(centers)),
+            .dragSpot(drag, SpotInfo.Dock(centers, tilePx)),
         shape = GlassShape(m.s(30f)),
         style = GlassStyle.Dock,
     ) {
-        val tile = m.s(58f * settings.iconScale.coerceAtMost(1.1f))
         ReflowAt(centers, Modifier.fillMaxSize()) {
             val seen = HashMap<String, Int>()
+            // four places; the drawer button is one of them, wherever it was put
             for (i in 0 until DOCK_COUNT) {
                 val key = model.layout.dock.getOrNull(i)
                 val id: Any = if (key == null) "empty:$i" else "$key#${seen.merge(key, 1) { a, b -> a + b }}"
@@ -1034,6 +1109,7 @@ private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActi
                     val app = model.app(key)
                     val slot = Slot.Dock(i)
                     val hidden = i == hiddenIndex
+                    val landing = landingKey != null && key == landingKey
                     Box(
                         Modifier
                             .layoutId(id)
@@ -1045,15 +1121,13 @@ private fun Dock(model: HomeModel, settings: LauncherSettings, actions: HomeActi
                             onClick = { bounds -> if (app != null) actions.openApp(app, bounds) else actions.emptySlot(slot) },
                             onLongClick = { actions.appMenu(app, slot) },
                             showLabel = false,
-                            iconScale = 0.94f,
+                            iconScale = 0.9f,
                             dragSource = drag?.let { d -> AppDragSource { a, start -> d.start(DragPayload.App(a, slot), start) } },
-                            tileModifier = if (hidden) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier,
+                            tileModifier = if (hidden || landing) Modifier.dragSpot(drag, SpotInfo.Placeholder) else Modifier,
+                            folding = i == folding,
                         )
                     }
                 }
-            }
-            GlassTile(size = tile, modifier = Modifier.layoutId("drawer"), onClick = actions::openDrawer) {
-                Glyph(Modifier.size(tile * 0.6f)) { dots(theme.lavender.copy(alpha = 0.92f)) }
             }
         }
     }

@@ -56,8 +56,13 @@ data class MediaState(
     val progress: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 }
 
-/** Follows the active media session (Spotify, YouTube Music, …) and controls it. */
-class MediaRepository(private val context: Context) {
+/**
+ * Follows the active media session (Spotify, YouTube Music, …) and controls it.
+ *
+ * @param remembers whether it keeps the last song, to show it after the player is
+ *   closed (the home screen's card does; the island doesn't need it).
+ */
+class MediaRepository(private val context: Context, private val remembers: Boolean = true) {
 
     private val sessionManager = context.getSystemService(MediaSessionManager::class.java)
     private val listener = ComponentName(context, MediaListenerService::class.java)
@@ -68,6 +73,7 @@ class MediaRepository(private val context: Context) {
     private var listening = false
     private var lastBitmap: Bitmap? = null
     private var lastArt: ImageBitmap? = null
+    private var wasPlaying = false
 
     private var lastPackage: String?
         get() = prefs.getString("last_package", null)
@@ -81,6 +87,7 @@ class MediaRepository(private val context: Context) {
 
     /** The card when nothing plays: the last song, so ▶ can bring it back. */
     private fun idleState(hasAccess: Boolean): MediaState {
+        if (!remembers) return MediaState(hasAccess = hasAccess)
         val title = prefs.getString("last_title", null)
         if (title.isNullOrEmpty()) return MediaState(hasAccess = hasAccess, packageName = lastPackage)
         if (rememberedArt == null && artFile.exists()) {
@@ -96,15 +103,20 @@ class MediaRepository(private val context: Context) {
         )
     }
 
-    /** Keeps the song that plays, to show it after the player is closed. */
-    private fun remember(pkg: String?, title: String, artist: String, art: Bitmap?) {
-        if (title.isEmpty()) return
-        val track = "$pkg|$title|$artist|${art?.generationId}"
+    /**
+     * Keeps the song that plays, to show it after the player is closed. [shown] is the
+     * picture the card shows of [art]: the remembered song keeps it, so the cover
+     * doesn't change (and flicker) when the player goes.
+     */
+    private fun remember(pkg: String?, title: String, artist: String, art: Bitmap?, shown: ImageBitmap?) {
+        if (!remembers || title.isEmpty()) return
+        // the same picture comes again as a new bitmap with every update: it is told by the one shown
+        val track = "$pkg|$title|$artist|${shown?.let(System::identityHashCode)}"
         if (track == savedTrack) return
         savedTrack = track
         prefs.edit().putString("last_title", title).putString("last_artist", artist).apply()
         val thumb = art?.let { runCatching { Bitmap.createScaledBitmap(it, 160, 160 * it.height / it.width.coerceAtLeast(1), true) }.getOrNull() }
-        rememberedArt = thumb?.asImageBitmap()
+        rememberedArt = shown ?: thumb?.asImageBitmap()
         io.execute {
             runCatching {
                 if (thumb == null) artFile.delete()
@@ -219,6 +231,7 @@ class MediaRepository(private val context: Context) {
     private fun detach() {
         controller?.unregisterCallback(callback)
         controller = null
+        wasPlaying = false
     }
 
     private fun publish() {
@@ -230,22 +243,33 @@ class MediaRepository(private val context: Context) {
             ?: meta?.getBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON)
             ?: artFromUri(meta)
         if (bitmap !== lastBitmap) {
+            // Every update (a pause, a seek) reads the metadata again and brings the same
+            // cover as a new bitmap: the picture shown stays, or the card would fade
+            // between two equal covers and flicker.
+            val same = bitmap != null && lastArt != null && lastBitmap?.let { sameArt(it, bitmap) } == true
             lastBitmap = bitmap
-            lastArt = bitmap?.let { runCatching { it.asImageBitmap() }.getOrNull() }
+            if (!same) lastArt = bitmap?.let { runCatching { it.asImageBitmap() }.getOrNull() }
         }
         val title = meta?.getString(MediaMetadataCompat.METADATA_KEY_TITLE)
             ?: meta?.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE) ?: ""
         val artist = meta?.getString(MediaMetadataCompat.METADATA_KEY_ARTIST)
             ?: meta?.getString(MediaMetadataCompat.METADATA_KEY_ALBUM_ARTIST)
             ?: meta?.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE) ?: ""
-        val playing = playback?.state == PlaybackStateCompat.STATE_PLAYING ||
-            playback?.state == PlaybackStateCompat.STATE_BUFFERING
+        val playing = when (playback?.state) {
+            PlaybackStateCompat.STATE_PLAYING, PlaybackStateCompat.STATE_BUFFERING -> true
+            // going to another song: it goes on doing what it did, so ▶ and the cover don't flicker
+            PlaybackStateCompat.STATE_SKIPPING_TO_NEXT, PlaybackStateCompat.STATE_SKIPPING_TO_PREVIOUS,
+            PlaybackStateCompat.STATE_SKIPPING_TO_QUEUE_ITEM, PlaybackStateCompat.STATE_CONNECTING,
+            -> wasPlaying
+            else -> false
+        }
+        wasPlaying = playing
         val shuffle = runCatching { c.shuffleMode }.getOrDefault(PlaybackStateCompat.SHUFFLE_MODE_NONE)
         if (title.isEmpty() && !playing) {
             _state.value = idleState(hasAccess = true)
             return
         }
-        remember(c.packageName, title, artist, bitmap)
+        remember(c.packageName, title, artist, bitmap, lastArt)
         _state.value = MediaState(
             hasAccess = true,
             active = title.isNotEmpty() || playing,
@@ -263,6 +287,10 @@ class MediaRepository(private val context: Context) {
         )
     }
 
+    /** Whether two covers are the same picture (the same pixels). */
+    private fun sameArt(a: Bitmap, b: Bitmap): Boolean =
+        a.width == b.width && a.height == b.height && runCatching { a.sameAs(b) }.getOrDefault(false)
+
     fun playPause() {
         val c = controller
         if (c == null) {
@@ -278,6 +306,11 @@ class MediaRepository(private val context: Context) {
 
     fun previous() {
         controller?.transportControls?.skipToPrevious() ?: sendKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    }
+
+    /** Jumps to [ms] into the song, if the player lets it. */
+    fun seekTo(ms: Long) {
+        controller?.transportControls?.seekTo(ms.coerceAtLeast(0L))
     }
 
     fun toggleShuffle() {

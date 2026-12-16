@@ -76,6 +76,7 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
             val found = HashMap<String, LauncherActivityInfo>()
             val list = ArrayList<AppInfo>()
             val profiles = runCatching { launcherApps.profiles }.getOrDefault(listOf(me))
+            val installTimes = HashMap<String, Long>()
             for (user in profiles) {
                 val main = user == me
                 val serial = if (main) 0L else userManager.getSerialNumberForUser(user)
@@ -87,7 +88,19 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
                     found[key] = info
                     val label = info.label?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
                         ?: component.packageName
-                    list += AppInfo(key, component, user, label, main)
+                    val app = info.applicationInfo
+                    @Suppress("DEPRECATION")
+                    val category = AppCategories.of(
+                        packageName = component.packageName,
+                        label = label,
+                        declared = app?.category ?: ApplicationInfo.CATEGORY_UNDEFINED,
+                        isGame = app != null && app.flags and ApplicationInfo.FLAG_IS_GAME != 0,
+                        isSystem = app != null && app.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                    )
+                    val installed = installTimes.getOrPut(component.packageName) {
+                        runCatching { info.firstInstallTime }.getOrDefault(0L)
+                    }
+                    list += AppInfo(key, component, user, label, main, category, installed)
                 }
             }
             val collator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {

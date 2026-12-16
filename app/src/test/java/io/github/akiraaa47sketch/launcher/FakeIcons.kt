@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.PathParser
 import io.github.akiraaa47sketch.launcher.data.IconRenderer
+import io.github.akiraaa47sketch.launcher.data.IconTheme
 import io.github.akiraaa47sketch.launcher.data.IconSource
 
 /**
@@ -36,8 +37,13 @@ object FakeIcons : IconSource {
     override suspend fun load(key: String, sizePx: Int): ImageBitmap = icon(key.substringBefore('/'), sizePx)
     override suspend fun loadLogo(packageName: String, sizePx: Int): ImageBitmap = logo(packageName, sizePx)
 
-    fun icon(pkg: String, size: Int): ImageBitmap = cache.getOrPut("$pkg@$size") {
-        IconRenderer.render(adaptiveIcon(pkg), size).asImageBitmap()
+    /** Icons in one colour, as the launcher's "Ícones temáticos" draws them. */
+    var theme: IconTheme = IconTheme()
+
+    fun icon(pkg: String, size: Int): ImageBitmap = cache.getOrPut("$pkg@$size${theme.tag}") {
+        val t = theme
+        val themed = if (t.on) IconRenderer.renderThemed(adaptiveIcon(pkg), size, t.color, t.all) else null
+        (themed ?: IconRenderer.render(adaptiveIcon(pkg), size)).asImageBitmap()
     }
 
     fun logo(pkg: String, size: Int): ImageBitmap = cache.getOrPut("logo:$pkg@$size") {

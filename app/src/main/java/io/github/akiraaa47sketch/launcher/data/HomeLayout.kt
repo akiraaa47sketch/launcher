@@ -14,11 +14,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 const val FAVORITE_COUNT = 8
-const val DOCK_COUNT = 3
+
+/** Places of the dock (the drawer button takes one of them, wherever the user puts it). */
+const val DOCK_COUNT = 4
 const val PAGE_SIZE = 20
+
+/**
+ * The button that opens the drawer. It sits in the layout like an app (in the dock
+ * or in a grid), so it can be moved around or taken away.
+ */
+const val DRAWER_KEY = "launcher:drawer"
 
 /** Most widgets that fit side by side in one row. */
 const val MAX_ROW_ITEMS = 3
+
+/** The beginning of the key of a folder of the home screen ("folder:12"). */
+const val FOLDER_PREFIX = "folder:"
+
+fun isFolderKey(key: String?): Boolean = key != null && key.startsWith(FOLDER_PREFIX)
+
+/** A folder of the home screen: its name and its apps, in order (two at least). */
+@Immutable
+data class Folder(val name: String, val apps: List<String>)
 
 /**
  * The widgets of the launcher. Sizes are in the dp of the reference screen
@@ -39,10 +56,12 @@ enum class WidgetKind(
     Media("Música", "Controle do que está tocando", 238.3f, 146f, 110f, 260f),
     Search("Pesquisa", "Barra de pesquisa", 374.4f, 53.8f, 44f, 90f),
     AnalogClock("Relógio analógico", "Ponteiros sobre vidro", 160f, 160f, 96f, 340f),
+    DigitalClock("Relógio digital", "Só as horas, em números grandes", 200.7f, 110f, 56f, 340f),
     Agenda("Agenda", "Os próximos eventos da semana", 374.4f, 160f, 90f, 340f),
     Forecast("Previsão", "O clima dos próximos dias", 374.4f, 132f, 100f, 240f),
     Note("Nota", "Um lembrete escrito por você", 180f, 140f, 60f, 340f),
     Spacer("Espaço vazio", "Abre espaço entre os widgets", 374.4f, 40f, 8f, 340f),
+    Player("Player de música", "Grande, nas cores da capa do que está tocando", 374.4f, 206.7f, 170f, 320f),
 }
 
 /** One widget in a row: one of the launcher's own, or another app's widget. */
@@ -97,6 +116,12 @@ sealed interface AppDrop {
 
     /** A new grid of apps at the end of [page] (a new page when it doesn't exist yet). */
     data class NewGrid(val page: Int) : AppDrop
+
+    /**
+     * Onto the app or folder at [at] (a place of the layout as it was before the
+     * drag): two apps make a folder there, a folder takes the app.
+     */
+    data class Into(val at: Slot) : AppDrop
 }
 
 /** Where a dragged widget (or a whole block) can be dropped. */
@@ -163,12 +188,23 @@ data class HomeLayout(
     val dock: List<String?> = List(DOCK_COUNT) { null },
     val labels: Map<String, String> = emptyMap(),
     val nextId: Long = 1,
+    /** The folders, by their key ("folder:12"), which sits in the grids or the dock like an app. */
+    val folders: Map<String, Folder> = emptyMap(),
 ) {
     // ------------------------------------------------------------- queries
 
     fun contains(key: String) = key in dock || pages.any { page ->
         page.blocks.any { it is AppGrid && key in it.apps }
-    }
+    } || folders.values.any { key in it.apps }
+
+    /** The keys in the grids and the dock (apps, folders and the drawer button), the dock first. */
+    private val placedKeys: List<String>
+        get() = (dock + pages.flatMap { page -> page.blocks.filterIsInstance<AppGrid>().flatMap { it.apps } }).filterNotNull()
+
+    /** The apps of the home screen: the dock first, then page by page, those of the folders in their place (without the drawer button). */
+    val appKeys: List<String>
+        get() = placedKeys.flatMap { key -> folders[key]?.apps ?: listOf(key) }
+            .filter { it != DRAWER_KEY && !isFolderKey(it) }.distinct()
 
     fun pageOf(blockId: Long): Int = pages.indexOfFirst { page -> page.blocks.any { it.id == blockId } }
 
@@ -225,6 +261,7 @@ data class HomeLayout(
             }
             block.copy(apps = if (block.fixed) apps else apps.filterNotNull())
         }
+        is Slot.Folder -> withSlotSet(place, key)
     }
 
     /** Takes a place out of a grid (the places after it move back). */
@@ -388,6 +425,42 @@ data class HomeLayout(
 
     fun withNewPage(): HomeLayout = copy(pages = pages + HomePage(emptyList()))
 
+    // ------------------------------------------------------ drawer button
+
+    val hasDrawerButton: Boolean get() = contains(DRAWER_KEY)
+
+    /** The dock as it was before the drawer button could move: 3 places and the button at the end. */
+    internal fun withDrawerButtonAfterDock(): HomeLayout {
+        if (hasDrawerButton) return this
+        val slots = (dock + List(DOCK_COUNT) { null }).take(DOCK_COUNT).toMutableList()
+        if (slots.last() != null) return this
+        slots[DOCK_COUNT - 1] = DRAWER_KEY
+        return copy(dock = slots)
+    }
+
+    /**
+     * Shows or hides the drawer button. Hidden, its place gets empty (a grid that
+     * closes its gaps closes it); shown again, it takes the last free place of the
+     * dock, or goes after the last app.
+     */
+    fun withDrawerButton(show: Boolean): HomeLayout {
+        if (show == hasDrawerButton) return this
+        if (!show) {
+            val dockIndex = dock.indexOf(DRAWER_KEY)
+            if (dockIndex >= 0) return withSlotSet(Slot.Dock(dockIndex), null)
+            for (page in pages) for (block in page.blocks) {
+                if (block !is AppGrid) continue
+                val i = block.apps.indexOf(DRAWER_KEY)
+                if (i < 0) continue
+                return if (block.fixed) withSlotSet(Slot.Grid(0, block.id, i, true), null) else withoutGridSlot(block.id, i)
+            }
+            return this
+        }
+        val free = dock.indexOfLast { it == null }
+        if (free >= 0) return withSlotSet(Slot.Dock(free), DRAWER_KEY)
+        return withAddedApp(DRAWER_KEY)
+    }
+
     // ------------------------------------------------------- drag and drop
 
     /** The app at a place of the home screen (null for an empty place or the drawer). */
@@ -395,6 +468,7 @@ data class HomeLayout(
         Slot.Drawer -> null
         is Slot.Dock -> dock.getOrNull(slot.index)
         is Slot.Grid -> (block(slot.block) as? AppGrid)?.apps?.getOrNull(slot.index)
+        is Slot.Folder -> folders[slot.folder]?.apps?.getOrNull(slot.index)
     }
 
     /** What is at [slot] replaced by [key], without closing any gap. */
@@ -405,6 +479,22 @@ data class HomeLayout(
             if (block !is AppGrid || slot.index !in block.apps.indices) block
             else block.copy(apps = block.apps.toMutableList().also { it[slot.index] = key })
         }
+        is Slot.Folder -> {
+            val folder = folders[slot.folder]
+            when {
+                folder == null || slot.index !in folder.apps.indices -> this
+                key != null -> copy(folders = folders + (slot.folder to folder.copy(apps = folder.apps.toMutableList().also { it[slot.index] = key })))
+                else -> withFolderApps(slot.folder, folder.apps.filterIndexed { i, _ -> i != slot.index })
+            }
+        }
+    }
+
+    /** The app taken out of its place: a grid that closes its gaps closes it, others keep it empty. */
+    private fun withLifted(source: Slot): HomeLayout = when (source) {
+        Slot.Drawer -> this
+        is Slot.Grid -> if ((block(source.block) as? AppGrid)?.fixed != false) withSlotSet(source, null)
+        else withoutGridSlot(source.block, source.index)
+        else -> withSlotSet(source, null)
     }
 
     /**
@@ -415,17 +505,13 @@ data class HomeLayout(
      * moved one, unless it comes from the drawer: then null (it can't go there).
      */
     fun withAppMoved(key: String, from: Slot, to: AppDrop, fits: PageFits = { _, _, _ -> true }): AppMove? {
+        if (to is AppDrop.Into) return null
         val source = if (from !is Slot.Drawer && appAt(from) == key) from else Slot.Drawer
-        val lifted = when (source) {
-            Slot.Drawer -> this
-            is Slot.Dock -> withSlotSet(source, null)
-            is Slot.Grid -> if ((block(source.block) as? AppGrid)?.fixed != false) withSlotSet(source, null)
-            else withoutGridSlot(source.block, source.index)
-        }
+        val lifted = withLifted(source)
 
-        /** Where there is no room: the app at [target] goes where the moved one was. */
+        /** Where there is no room: the app at [target] goes where the moved one was (not into a folder). */
         fun swap(target: Slot): AppMove? {
-            if (source == Slot.Drawer || target == source) return null
+            if (source == Slot.Drawer || source is Slot.Folder || target == source) return null
             val occupant = appAt(target) ?: return null
             return AppMove(withSlotSet(target, key).withSlotSet(source, occupant), target)
         }
@@ -460,7 +546,138 @@ data class HomeLayout(
                 )
                 if (fits(this, moved, to.page)) AppMove(moved, Slot.Grid(to.page, grid.id, 0, false)) else null
             }
+            is AppDrop.Into -> null
         }
+    }
+
+    // ------------------------------------------------------------- folders
+
+    /** The first place of [key] on the home screen (the dock first), not looking into folders. */
+    fun slotOf(key: String): Slot? {
+        dock.indexOf(key).takeIf { it >= 0 }?.let { return Slot.Dock(it) }
+        pages.forEachIndexed { p, page ->
+            for (block in page.blocks) {
+                if (block !is AppGrid) continue
+                val i = block.apps.indexOf(key)
+                if (i >= 0) return Slot.Grid(p, block.id, i, block.fixed)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Puts the app [key], from [from], onto the app or folder at [AppDrop.Into.at]:
+     * the two apps make a folder named [name] in the place of the one dropped on,
+     * a folder takes the app at its end. Null when it can't go there (the drawer
+     * button, a folder into another, an app onto itself or into its own folder).
+     */
+    fun withAppInto(key: String, from: Slot, into: AppDrop.Into, name: String): AppMove? {
+        if (key == DRAWER_KEY || isFolderKey(key)) return null
+        val target = into.at
+        val targetKey = appAt(target) ?: return null
+        if (targetKey == DRAWER_KEY || targetKey == key || target is Slot.Folder) return null
+        val source = if (from !is Slot.Drawer && appAt(from) == key) from else Slot.Drawer
+        if (source == target || (source is Slot.Folder && source.folder == targetKey)) return null
+        val lifted = withLifted(source)
+        // the place dropped on, after the app left its own (a grid that closes its gaps moves back)
+        val at = if (
+            target is Slot.Grid && source is Slot.Grid && source.block == target.block &&
+            source.index < target.index && (block(target.block) as? AppGrid)?.fixed == false
+        ) {
+            target.copy(index = target.index - 1)
+        } else {
+            target
+        }
+        if (lifted.appAt(at) != targetKey) return null
+        val folder = lifted.folders[targetKey]
+        if (folder != null) {
+            val apps = if (key in folder.apps) folder.apps else folder.apps + key
+            return AppMove(lifted.copy(folders = lifted.folders + (targetKey to folder.copy(apps = apps))), at)
+        }
+        val folderKey = FOLDER_PREFIX + lifted.nextId
+        val made = lifted.withSlotSet(at, folderKey).copy(
+            folders = lifted.folders + (folderKey to Folder(name, listOf(targetKey, key))),
+            nextId = lifted.nextId + 1,
+        )
+        return AppMove(made, at)
+    }
+
+    fun withFolderName(folderKey: String, name: String): HomeLayout {
+        val folder = folders[folderKey] ?: return this
+        return if (folder.name == name) this else copy(folders = folders + (folderKey to folder.copy(name = name)))
+    }
+
+    /**
+     * The folder with these apps. With one app left the folder gives its place to
+     * it, with none it goes away.
+     */
+    private fun withFolderApps(folderKey: String, apps: List<String>): HomeLayout {
+        val folder = folders[folderKey] ?: return this
+        if (apps.size >= 2) return copy(folders = folders + (folderKey to folder.copy(apps = apps)))
+        return copy(folders = folders - folderKey).withKeyReplaced(folderKey, apps.firstOrNull())
+    }
+
+    /** Every place holding [key] holds [by] instead (when null, a grid that closes its gaps closes it). */
+    private fun withKeyReplaced(key: String, by: String?): HomeLayout = copy(
+        dock = dock.map { if (it == key) by else it },
+        pages = pages.map { page ->
+            HomePage(
+                page.blocks.map { block ->
+                    if (block !is AppGrid || key !in block.apps) return@map block
+                    val apps = block.apps.map { if (it == key) by else it }
+                    block.copy(apps = if (block.fixed) apps else apps.filterNotNull())
+                },
+            )
+        },
+    )
+
+    /**
+     * The folder taken apart: its apps take its place in a grid that closes its gaps
+     * (if the page has room), else the first takes its place and the others go to
+     * the last page of apps.
+     */
+    fun withFolderUndone(folderKey: String, fits: PageFits = { _, _, _ -> true }): HomeLayout {
+        val folder = folders[folderKey] ?: return this
+        val slot = slotOf(folderKey)
+        val without = copy(folders = folders - folderKey)
+        if (slot is Slot.Grid) {
+            val grid = block(slot.block) as? AppGrid
+            if (grid != null && !grid.fixed) {
+                val spread = without.mapBlock(grid.id) {
+                    grid.copy(apps = grid.apps.toMutableList().apply { removeAt(slot.index); addAll(slot.index, folder.apps) })
+                }
+                if (fits(this, spread, slot.page)) return spread
+            }
+        }
+        if (slot == null) return without
+        val first = without.withSlotSet(slot, folder.apps.first())
+        return folder.apps.drop(1).fold(first) { layout, key -> layout.withAddedApp(key) }
+    }
+
+    /** Takes an app out of its folder and puts it after the folder (or on the last page of apps). */
+    fun withAppOutOfFolder(slot: Slot.Folder, fits: PageFits = { _, _, _ -> true }): HomeLayout {
+        val key = appAt(slot) ?: return this
+        val place = slotOf(slot.folder)
+        val lifted = withSlotSet(slot, null)
+        if (place is Slot.Grid) {
+            val grid = lifted.block(place.block) as? AppGrid
+            if (grid != null && !grid.fixed) {
+                val after = (place.index + 1).coerceAtMost(grid.apps.size)
+                val moved = lifted.mapBlock(grid.id) { grid.copy(apps = grid.apps.toMutableList().apply { add(after, key) }) }
+                if (fits(this, moved, place.page)) return moved
+            }
+        }
+        return if (lifted.contains(key)) lifted else lifted.withAddedApp(key)
+    }
+
+    /** Without the folders that are in no place any more; a folder of one app becomes that app. */
+    fun withTidyFolders(): HomeLayout {
+        val placed = placedKeys.filter(::isFolderKey).toSet()
+        var layout = if (folders.keys.all { it in placed }) this else copy(folders = folders.filterKeys { it in placed })
+        for ((key, folder) in layout.folders) {
+            if (folder.apps.size < 2) layout = layout.withFolderApps(key, folder.apps)
+        }
+        return layout
     }
 
     /**
@@ -576,10 +793,18 @@ data class HomeLayout(
     // ---------------------------------------------------------------- json
 
     fun toJson(): String = JSONObject().apply {
-        put("version", 2)
+        put("version", 3)
         put("nextId", nextId)
         put("dock", JSONArray(dock.map { it ?: "" }))
         put("labels", JSONObject(labels))
+        put(
+            "folders",
+            JSONObject().also { o ->
+                folders.forEach { (key, folder) ->
+                    o.put(key, JSONObject().put("name", folder.name).put("apps", JSONArray(folder.apps)))
+                }
+            },
+        )
         put(
             "pages",
             JSONArray(
@@ -679,12 +904,17 @@ data class HomeLayout(
                     },
                 )
             }.ifEmpty { listOf(HomePage(emptyList())) }
-            HomeLayout(
+            val folders = folders(o.optJSONObject("folders"))
+            folders.keys.forEach { key -> key.removePrefix(FOLDER_PREFIX).toLongOrNull()?.let(::id) }
+            val layout = HomeLayout(
                 pages = pages,
                 dock = slots(o.optJSONArray("dock"), DOCK_COUNT),
                 labels = labels(o.optJSONObject("labels")),
                 nextId = maxOf(o.optLong("nextId", 1), maxId + 1),
-            )
+                folders = folders,
+            ).withTidyFolders()
+            // before version 3 the drawer button was fixed after the 3 places of the dock
+            if (o.optInt("version", 1) < 3) layout.withDrawerButtonAfterDock() else layout
         }.getOrNull()
 
         private fun slots(a: JSONArray?, count: Int): List<String?> =
@@ -692,6 +922,16 @@ data class HomeLayout(
 
         private fun labels(o: JSONObject?): Map<String, String> =
             o?.keys()?.asSequence()?.associateWith { o.getString(it) }.orEmpty()
+
+        private fun folders(o: JSONObject?): Map<String, Folder> =
+            o?.keys()?.asSequence()?.filter(::isFolderKey)?.associateWith { key ->
+                val f = o.getJSONObject(key)
+                val apps = f.optJSONArray("apps") ?: JSONArray()
+                Folder(
+                    f.optString("name", "Pasta"),
+                    (0 until apps.length()).mapNotNull { apps.optString(it, "").ifEmpty { null } }.filter { !isFolderKey(it) },
+                )
+            }.orEmpty()
 
         /** The first layout format: 8 favorites under fixed widgets, a dock and pages of apps. */
         private fun fromV1(o: JSONObject): HomeLayout {
@@ -733,7 +973,8 @@ data class HomeLayout(
                 ),
             )
             val pages = listOf(main) + appPages.map { HomePage(listOf(AppGrid(next(), APPS_PAGE_GAP, it))) }
-            return HomeLayout(pages = pages, dock = dock, labels = labels, nextId = id)
+            val slots = (dock + List(DOCK_COUNT) { null }).take(DOCK_COUNT)
+            return HomeLayout(pages = pages, dock = slots, labels = labels, nextId = id).withDrawerButtonAfterDock()
         }
     }
 }

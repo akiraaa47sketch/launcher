@@ -1,5 +1,47 @@
 package io.github.akiraaa47sketch.launcher.ui
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.akiraaa47sketch.launcher.data.PullDown
+import io.github.akiraaa47sketch.launcher.data.ScreenEffect
+import io.github.akiraaa47sketch.launcher.island.HeadsUp
+import io.github.akiraaa47sketch.launcher.island.Notice
+import io.github.akiraaa47sketch.launcher.ui.home.LocalCascade
+import io.github.akiraaa47sketch.launcher.ui.home.TILE_CORNER
+import io.github.akiraaa47sketch.launcher.ui.home.RevealShape
+import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenter
+import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterActions
+import io.github.akiraaa47sketch.launcher.ui.panel.ControlCenterData
+import io.github.akiraaa47sketch.launcher.ui.panel.QuickTile
+import kotlin.math.max
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityOptions
@@ -27,10 +69,13 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.github.akiraaa47sketch.launcher.data.BlockDrop
+import io.github.akiraaa47sketch.launcher.data.DrawerStyle
 import io.github.akiraaa47sketch.launcher.data.HomeLayout
+import io.github.akiraaa47sketch.launcher.data.VolumeSide
 import io.github.akiraaa47sketch.launcher.data.WidgetRow
 import io.github.akiraaa47sketch.launcher.ui.drag.AppDragSource
 import io.github.akiraaa47sketch.launcher.ui.drag.DragController
@@ -42,6 +87,8 @@ import io.github.akiraaa47sketch.launcher.ui.drag.DropZones
 import io.github.akiraaa47sketch.launcher.ui.drag.dragHost
 import io.github.akiraaa47sketch.launcher.ui.drawer.drawerTileSize
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassPositions
+import io.github.akiraaa47sketch.launcher.ui.volume.VolumeHud
+import io.github.akiraaa47sketch.launcher.volume.VolumeKeyService
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicText
@@ -66,6 +113,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -73,22 +121,31 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.akiraaa47sketch.launcher.LauncherViewModel
 import io.github.akiraaa47sketch.launcher.data.AppInfo
 import io.github.akiraaa47sketch.launcher.data.GlassHostView
+import io.github.akiraaa47sketch.launcher.data.IconTheme
 import io.github.akiraaa47sketch.launcher.data.LocalIconSource
 import io.github.akiraaa47sketch.launcher.data.Slot
 import io.github.akiraaa47sketch.launcher.data.WidgetItem
 import io.github.akiraaa47sketch.launcher.data.WidgetProvider
 import io.github.akiraaa47sketch.launcher.ui.drawer.AppDrawer
+import io.github.akiraaa47sketch.launcher.ui.drawer.LibraryMetrics
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.glass.WallpaperBackdrop
+import io.github.akiraaa47sketch.launcher.island.LiveNotifications
+import io.github.akiraaa47sketch.launcher.ui.home.Badges
 import io.github.akiraaa47sketch.launcher.ui.home.EditActions
+import io.github.akiraaa47sketch.launcher.ui.home.FolderPopup
+import io.github.akiraaa47sketch.launcher.ui.home.LocalBadges
+import io.github.akiraaa47sketch.launcher.ui.home.LocalFolders
+import io.github.akiraaa47sketch.launcher.ui.home.OpenFolder
 import io.github.akiraaa47sketch.launcher.ui.home.EditState
 import io.github.akiraaa47sketch.launcher.ui.home.HomeActions
 import io.github.akiraaa47sketch.launcher.ui.home.HomeScreen
 import io.github.akiraaa47sketch.launcher.ui.home.HostedContent
 import io.github.akiraaa47sketch.launcher.ui.home.LocalIconVersion
 import io.github.akiraaa47sketch.launcher.ui.home.WidgetData
+import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.arrange as arrangeGlyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.close
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.home as homeGlyph
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.info
@@ -105,6 +162,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.ThemeColors
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
 import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import io.github.akiraaa47sketch.launcher.util.SystemActions
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -112,8 +170,35 @@ import android.graphics.Rect as AndroidRect
 
 private data class AppMenu(val app: AppInfo?, val slot: Slot)
 
-/** The drawer opening and closing: quick, with a hint of bounce. */
-private val DrawerSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.0005f)
+/** Said when the drawer button is taken off the home screen. */
+private const val DRAWER_BUTTON_GONE = "Botão da gaveta removido. Para trazer de volta: Configurações"
+
+/**
+ * The drawer opening: soft, with a hint of bounce at the end. It carries on with the
+ * speed of the finger, and ends below a tenth of a pixel of movement, so the last
+ * frames at 120 Hz don't jump to the end.
+ */
+private val DrawerOpenSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 330f, visibilityThreshold = 0.0001f)
+
+/** The drawer closing: a little quicker, and without bouncing back at the bottom. */
+private val DrawerCloseSpring = spring<Float>(dampingRatio = 1f, stiffness = 400f, visibilityThreshold = 0.0001f)
+
+private fun drawerSpring(open: Boolean) = if (open) DrawerOpenSpring else DrawerCloseSpring
+
+/** The control center opening and closing: quick, with a hint of bounce. */
+private val PanelSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.0005f)
+
+/** The part of the home screen above [bottom] (px): the rest is under the drawer. */
+private class TopPart(private val bottom: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect(0f, 0f, size.width, bottom.coerceIn(0f, size.height)))
+
+    override fun equals(other: Any?) = other is TopPart && other.bottom == bottom
+    override fun hashCode() = bottom.hashCode()
+}
+
+/** Below the top edge of the drawer, its rounded corners still show the home screen. */
+private val DRAWER_CORNER_ROOM = 64.dp
 
 /** Where a new widget goes: below [after] on [page], or where there is room. */
 private data class PickTarget(val page: Int, val after: Long?)
@@ -137,6 +222,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val systemProblem by vm.wallpapers.systemProblem.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val iconVersion by vm.apps.iconVersion.collectAsStateWithLifecycle()
+    val library by vm.library.collectAsStateWithLifecycle()
     val battery by rememberBatteryInfo()
     val now by rememberNow()
     val is24h = remember(now) { DateFormat.is24HourFormat(context) }
@@ -146,14 +232,25 @@ fun LauncherRoot(vm: LauncherViewModel) {
     // 0 closed .. 1 open: the drawer follows it (and the finger); it is made the first time it is needed
     val drawerProgress = remember { Animatable(if (drawerOpen) 1f else 0f) }
     var drawerComposed by remember { mutableStateOf(drawerOpen) }
+    // the folders of the library being put in another order
+    var arrangingLibrary by remember { mutableStateOf(false) }
     val drawerGrid = rememberLazyGridState()
-    val drawerVelocity = remember { floatArrayOf(0f) }
     var rootHeight by remember { mutableFloatStateOf(1f) }
-    val homeZoom = remember { Animatable(1f) }
+    var rootWidth by remember { mutableFloatStateOf(0f) }
+    // the screen effects: the home screen coming back after an app, or after unlocking (0 → 1)
+    val entrance = remember { Animatable(1f) }
+    var entranceEffect by remember { mutableStateOf(ScreenEffect.None) }
+    // the control center, pulled down over the home screen: 0 closed .. 1 open
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
+    val panelProgress = remember { Animatable(if (panelOpen) 1f else 0f) }
+    val panelVelocity = remember { floatArrayOf(0f) }
+    // behind the menus: the wallpaper frosts and the home screen blurs
+    val sheetFrost = remember { Animatable(0f) }
     val drag = remember { DragController(scope) }
     drag.graphics = LocalGraphicsContext.current
     var pickFor by remember { mutableStateOf<Slot?>(null) }
     var menu by remember { mutableStateOf<AppMenu?>(null) }
+    var openFolder by remember { mutableStateOf<OpenFolder?>(null) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var edit by remember { mutableStateOf<EditState?>(null) }
     var noteFor by remember { mutableStateOf<Long?>(null) }
@@ -161,6 +258,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     var providers by remember { mutableStateOf<List<WidgetProvider>?>(null) }
     var useLocation by remember { mutableStateOf(vm.weather.useLocation) }
     var wantSystemWallpaper by remember { mutableStateOf(false) }
+    var volumeEverywhere by remember { mutableStateOf(VolumeKeyService.isOn(context)) }
 
     // while something is carried the home screen shows where it would go
     val session = drag.session
@@ -168,6 +266,19 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val shownHome = if (shownLayout === home.layout) home else home.copy(layout = shownLayout)
     val pageCount by rememberUpdatedState(shownLayout.pages.size.coerceAtLeast(1))
     val pagerState = rememberPagerState { pageCount }
+
+    // Android 15+: drawing the launcher asks for the fastest refresh rate (120 Hz), even
+    // when no finger is on the screen (an animation started by a button)
+    if (Build.VERSION.SDK_INT >= 35) {
+        DisposableEffect(view, settings.highRefresh) {
+            view.requestedFrameRate = if (settings.highRefresh) {
+                android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            } else {
+                android.view.View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            }
+            onDispose { }
+        }
+    }
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -226,6 +337,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     }
 
     LifecycleResumeEffect(Unit) {
+        volumeEverywhere = VolumeKeyService.isOn(context)
         if (wantSystemWallpaper) {
             wantSystemWallpaper = false
             if (vm.wallpapers.canReadSystem()) useSystemWallpaper()
@@ -300,7 +412,9 @@ fun LauncherRoot(vm: LauncherViewModel) {
         when {
             drag.session != null -> drag.cancel()
             sheet != null -> sheet = null
+            panelOpen -> panelOpen = false
             menu != null -> menu = null
+            openFolder != null -> openFolder = null
             drawerOpen -> {
                 drawerOpen = false
                 pickFor = null
@@ -319,7 +433,9 @@ fun LauncherRoot(vm: LauncherViewModel) {
             val closedSomething = closeOverlay()
             sheet = null
             menu = null
+            openFolder = null
             drawerOpen = false
+            panelOpen = false
             pickFor = null
             if (edit != null) finishEditing()
             if (!closedSomething && pagerState.currentPage != 0) pagerState.animateScrollToPage(0)
@@ -336,41 +452,121 @@ fun LauncherRoot(vm: LauncherViewModel) {
             view.getLocationOnScreen(location)
             AndroidRect(it).apply { offset(location[0], location[1]) }
         }
-        if (!vm.apps.launch(app, screenBounds, options)) toast("Não foi possível abrir ${app.label}")
+        if (vm.apps.launch(app, screenBounds, options)) vm.opened(app) else toast("Não foi possível abrir ${app.label}")
     }
 
-    /** Lets the drawer go: it springs open or closed, keeping the speed of the finger (progress/s). */
+    /**
+     * Lets the drawer go: it springs open or closed, keeping the speed of the finger
+     * (progress/s). It starts moving in the frame the finger is lifted, not one later.
+     */
     fun settleDrawer(open: Boolean, velocity: Float) {
-        drawerVelocity[0] = velocity
         if (open != drawerOpen) {
             drawerOpen = open
             if (!open) {
                 pickFor = null
                 focusManager.clearFocus()
             }
-        } else {
-            scope.launch { drawerProgress.animateTo(if (open) 1f else 0f, DrawerSpring, velocity) }
         }
+        scope.launch { drawerProgress.animateTo(if (open) 1f else 0f, drawerSpring(open), velocity) }
     }
 
     LaunchedEffect(drawerOpen) {
         if (drawerOpen) drawerComposed = true
-        val velocity = drawerVelocity[0]
-        drawerVelocity[0] = 0f
-        drawerProgress.animateTo(if (drawerOpen) 1f else 0f, DrawerSpring, velocity)
+        val target = if (drawerOpen) 1f else 0f
+        // already going there (let go by the finger): it isn't started again
+        if (drawerProgress.isRunning && drawerProgress.targetValue == target) return@LaunchedEffect
+        if (drawerProgress.value == target) return@LaunchedEffect
+        // opened by a button, back or home: from where it is, with the speed it has
+        drawerProgress.animateTo(target, drawerSpring(drawerOpen))
     }
+
+    /** How far the finger pulls down for the control center to be all open (px). */
+    fun panelDistance() = (rootHeight * 0.42f).coerceAtLeast(1f)
+
+    /** Lets the control center go: it springs open or closed, keeping the speed of the finger (progress/s). */
+    fun settlePanel(open: Boolean, velocity: Float) {
+        panelVelocity[0] = velocity
+        if (open != panelOpen) {
+            panelOpen = open
+        } else {
+            scope.launch { panelProgress.animateTo(if (open) 1f else 0f, PanelSpring, velocity) }
+        }
+    }
+
+    LaunchedEffect(panelOpen) {
+        val velocity = panelVelocity[0]
+        panelVelocity[0] = 0f
+        panelProgress.animateTo(if (panelOpen) 1f else 0f, PanelSpring, velocity)
+    }
+    val panelHidden by remember { derivedStateOf { panelProgress.value <= 0f } }
 
     val drawerHidden by remember { derivedStateOf { drawerProgress.value <= 0f } }
     val homeLayer = remember {
         Modifier.graphicsLayer {
             // the home screen moves back while the drawer comes, and isn't drawn under it
             val p = drawerProgress.value
-            alpha = if (p >= 0.999f) 0f else 1f
-            val scale = (1f - 0.06f * p) * homeZoom.value
+            var visible = if (p >= 0.999f) 0f else 1f
+            var scale = 1f - 0.06f * p
+            val e = entrance.value
+            when (entranceEffect) {
+                ScreenEffect.Zoom -> scale *= 0.92f + 0.08f * e
+                ScreenEffect.Rise -> {
+                    translationY = (1f - e) * size.height * 0.14f
+                    visible *= e.coerceIn(0f, 1f)
+                }
+                else -> Unit
+            }
             scaleX = scale
             scaleY = scale
+            // what the drawer covers isn't drawn (its glass hides it all): less to draw each frame
+            if (p > 0.001f && visible > 0f) {
+                val drawerTop = (1f - p) * size.height + DRAWER_CORNER_ROOM.toPx()
+                val bottom = size.height / 2f + (drawerTop - translationY - size.height / 2f) / scale
+                if (bottom < size.height) {
+                    shape = TopPart(bottom)
+                    clip = true
+                }
+            }
+            // behind the menus and the control center it blurs (it fades a little before Android 12)
+            val frost = max(sheetFrost.value, panelProgress.value).coerceIn(0f, 1f)
+            if (frost > 0.001f) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val radius = frost * 20.dp.toPx()
+                    renderEffect = BlurEffect(radius, radius, TileMode.Decal)
+                } else {
+                    visible *= 1f - 0.4f * frost
+                }
+            }
+            alpha = visible
         }
     }
+    // the screen effects that take the wallpaper too: blurred into focus, a circle opening, from dark
+    val screenLayer = remember {
+        Modifier.graphicsLayer {
+            val e = entrance.value.coerceIn(0f, 1f)
+            if (e >= 1f) return@graphicsLayer
+            when (entranceEffect) {
+                ScreenEffect.Blur -> if (Build.VERSION.SDK_INT >= 31) {
+                    val radius = (1f - e) * 40.dp.toPx()
+                    if (radius > 0.5f) renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                    alpha = 0.3f + 0.7f * e
+                    val s = 1.05f - 0.05f * e
+                    scaleX = s
+                    scaleY = s
+                } else {
+                    alpha = e
+                }
+                ScreenEffect.Fade -> alpha = e
+                ScreenEffect.Reveal -> {
+                    clip = true
+                    shape = RevealShape(e)
+                }
+                else -> Unit
+            }
+        }
+    }
+    val cascade: () -> Float = remember { { if (entranceEffect == ScreenEffect.Cascade) entrance.value else 1f } }
+    val frost: () -> Float = remember { { max(sheetFrost.value, panelProgress.value) } }
     val drawerLayer = remember {
         Modifier
             .fillMaxSize()
@@ -383,7 +579,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
     // the glass reads where it is while the drawer slides and the home screen moves back
     LaunchedEffect(Unit) {
-        snapshotFlow { drawerProgress.value + homeZoom.value * 2f }.collect {
+        snapshotFlow { drawerProgress.value + entrance.value * 2f }.collect {
             GlassPositions.refresh()
             withFrameNanos { }
             GlassPositions.refresh()
@@ -396,22 +592,143 @@ fun LauncherRoot(vm: LauncherViewModel) {
         drawerComposed = true
     }
 
-    // coming back to the home screen (after an app): it comes forward
-    val resumedOnce = remember { booleanArrayOf(false) }
-    LifecycleResumeEffect(settings.zoomOnReturn) {
-        if (resumedOnce[0] && settings.zoomOnReturn && !drawerOpen) {
-            scope.launch {
-                homeZoom.snapTo(0.92f)
-                homeZoom.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 260f))
+    // ---------------------------------------------------------- screen effects
+
+    // the screen went off since the home screen was last seen: it comes back as unlocked
+    val wentDark = remember { booleanArrayOf(false) }
+    // the launcher was left (an app was opened): it comes back as after an app
+    val left = remember { booleanArrayOf(false) }
+    // when it was last left (SystemClock.elapsedRealtime)
+    val leftAt = remember { longArrayOf(0L) }
+    // the effect the home screen was got ready for (it waits at its start, unseen), and the
+    // wait for the home screen to be in sight to play it
+    val pendingEffect = remember { arrayOfNulls<ScreenEffect>(1) }
+    val pendingUnlock = remember { booleanArrayOf(false) }
+    val entranceWait = remember { arrayOfNulls<Job>(1) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val windowInfo = LocalWindowInfo.current
+    val keyguard = remember { context.getSystemService(KeyguardManager::class.java) }
+
+    /**
+     * Gets the home screen ready for [effect] while it can't be seen (it starts from
+     * nothing); [unlock]: it plays once the lock screen has gone.
+     */
+    fun prepareEntrance(effect: ScreenEffect, unlock: Boolean) {
+        entranceWait[0]?.cancel()
+        entranceEffect = effect
+        pendingEffect[0] = effect.takeIf { it != ScreenEffect.None }
+        pendingUnlock[0] = unlock
+        scope.launch { entrance.snapTo(if (effect == ScreenEffect.None) 1f else 0f) }
+    }
+
+    /** The home screen comes in with [effect]. */
+    fun playEntrance(effect: ScreenEffect) {
+        pendingEffect[0] = null
+        entranceEffect = effect
+        scope.launch {
+            if (effect == ScreenEffect.None) {
+                entrance.snapTo(1f)
+                return@launch
+            }
+            entrance.snapTo(0f)
+            entrance.animateTo(1f, entranceSpec(effect))
+        }
+    }
+
+    /**
+     * Plays the effect the home screen waits with as soon as it is in sight: its window
+     * has the focus (the lock screen has it while it shows) and the phone says it is
+     * unlocked. Phones tell these in any order, and some say "unlocked" before the home
+     * screen is back, so nothing here waits for one message in particular; and the
+     * home screen is never left at the start of an effect (blurred, dark) for long.
+     */
+    fun playWhenInSight() {
+        if (pendingEffect[0] == null || entranceWait[0]?.isActive == true) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        entranceWait[0] = scope.launch {
+            // the focus means the lock screen is gone (or going); without it, being unlocked
+            // for a moment is enough (the notification shade may be over the home screen)
+            var unlockedSince = 0L
+            while (!windowInfo.isWindowFocused) {
+                val now = SystemClock.uptimeMillis()
+                when {
+                    keyguard?.isKeyguardLocked == true -> unlockedSince = 0L
+                    unlockedSince == 0L -> unlockedSince = now
+                    now - unlockedSince > 500 -> break
+                }
+                delay(32)
+            }
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+            val effect = pendingEffect[0] ?: return@launch
+            wentDark[0] = false
+            left[0] = false
+            playEntrance(effect)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                when (intent.action) {
+                    // only when the home screen was on the screen (it may have just stopped because of it):
+                    // back from the lock screen into an app, the launcher comes later as after an app
+                    Intent.ACTION_SCREEN_OFF -> if (!left[0] || SystemClock.elapsedRealtime() - leftAt[0] < 2000) {
+                        wentDark[0] = true
+                        // ready under the lock screen, so that it doesn't show all at once first
+                        prepareEntrance(settings.unlockEffect, unlock = true)
+                    }
+                    // some phones keep the home screen resumed while the screen is off
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> playWhenInSight()
+                }
             }
         }
-        resumedOnce[0] = true
-        onPauseOrDispose { }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+    // the window getting the focus back (the lock screen went away)
+    LaunchedEffect(Unit) {
+        snapshotFlow { windowInfo.isWindowFocused }.collect { focused -> if (focused) playWhenInSight() }
+    }
+    LifecycleStartEffect(Unit) {
+        onStopOrDispose {
+            left[0] = true
+            leftAt[0] = SystemClock.elapsedRealtime()
+            if (wentDark[0]) prepareEntrance(settings.unlockEffect, unlock = true)
+            else prepareEntrance(settings.returnEffect, unlock = false)
+            // the control center doesn't stay open behind an app
+            panelOpen = false
+            scope.launch { panelProgress.snapTo(0f) }
+        }
+    }
+    LifecycleResumeEffect(Unit) {
+        val back = pendingEffect[0]
+        when {
+            // back from an app: it comes in with the system's animation
+            back != null && !pendingUnlock[0] -> {
+                left[0] = false
+                playEntrance(back)
+            }
+            back != null -> playWhenInSight()
+            // anything left half-way (an effect cut short) is finished at once
+            entrance.value < 1f && !entrance.isRunning -> scope.launch { entrance.snapTo(1f) }
+        }
+        onPauseOrDispose { entranceWait[0]?.cancel() }
     }
 
     val actions = remember {
         object : HomeActions {
-            override fun openApp(app: AppInfo, bounds: AndroidRect?) = launch(app, bounds)
+            override fun openApp(app: AppInfo, bounds: AndroidRect?) {
+                when {
+                    app.isDrawerButton -> openDrawer()
+                    app.isFolder -> openFolder = OpenFolder(app.key, bounds?.toRect())
+                    else -> launch(app, bounds)
+                }
+            }
 
             override fun appMenu(app: AppInfo?, slot: Slot) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -467,6 +784,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
             override fun mediaPrevious() = vm.media.previous()
             override fun mediaShuffle() = vm.media.toggleShuffle()
             override fun mediaOutput() = vm.media.openOutputSwitcher()
+            override fun mediaSeek(ms: Long) = vm.media.seekTo(ms)
 
             override fun mediaOpen() {
                 if (!vm.media.openPlayer()) toast("Abra um app de música para controlar por aqui")
@@ -483,6 +801,36 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
             override fun swipeDown() = SystemActions.expandNotifications(context)
 
+            override fun doubleTap() {
+                if (!settings.doubleTapLock) return
+                when {
+                    VolumeKeyService.lockScreen() -> haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    Build.VERSION.SDK_INT < 28 -> toast("Bloquear com dois toques precisa do Android 9 ou mais novo")
+                    else -> {
+                        // the lock needs the launcher's accessibility service: the page that tells how
+                        toast("Para bloquear com dois toques, ligue o acesso de acessibilidade do Glass Launcher")
+                        sheet = Sheet.Volume
+                    }
+                }
+            }
+
+            override fun panelPull(distance: Float) {
+                if (settings.pullDown != PullDown.Panel) return
+                if (distance <= 0f && panelProgress.value <= 0f) return
+                scope.launch { panelProgress.snapTo((distance / panelDistance()).coerceIn(0f, 1f)) }
+            }
+
+            override fun panelRelease(distance: Float, velocity: Float, far: Boolean) {
+                if (settings.pullDown != PullDown.Panel) {
+                    if (far) swipeDown()
+                    return
+                }
+                val fraction = distance / panelDistance()
+                val open = velocity > 700f || (velocity > -700f && fraction > 0.35f)
+                if (open) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                settlePanel(open, velocity / panelDistance())
+            }
+
             override fun editNote(item: Long) {
                 noteFor = item
                 sheet = Sheet.Note
@@ -491,6 +839,129 @@ fun LauncherRoot(vm: LauncherViewModel) {
             override fun widgetLongPress(block: Long, item: Long?) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 startEditing(block, item)
+            }
+        }
+    }
+
+    /** Opens a page of the system; false if there is none. */
+    fun startIntent(intent: Intent): Boolean =
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+
+    val askedWrite = remember { longArrayOf(0L) }
+
+    /** Brightness and rotation need a leave the user gives in the system's settings. */
+    fun askWriteSettings() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - askedWrite[0] < 2000) return
+        askedWrite[0] = now
+        toast("Permita que o Glass Launcher mude as configurações do sistema e volte")
+        startIntent(vm.quick.writeSettingsAccess())
+    }
+
+    val panelActions = remember {
+        object : ControlCenterActions {
+            override fun dragBy(dy: Float) {
+                scope.launch { panelProgress.snapTo((panelProgress.value + dy / panelDistance()).coerceIn(0f, 1f)) }
+            }
+
+            override fun dragEnd(velocity: Float) {
+                val close = velocity < -700f || (velocity < 700f && panelProgress.value < 0.7f)
+                settlePanel(!close, velocity / panelDistance())
+            }
+
+            override fun close() = settlePanel(false, 0f)
+
+            override fun tile(tile: QuickTile) {
+                val q = vm.quick
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                when (tile) {
+                    // apps can't switch these themselves any more: the system's own panel opens
+                    QuickTile.Wifi -> if (!q.toggleWifi()) startIntent(q.wifiPanel())
+                    QuickTile.Data -> startIntent(q.internetPanel())
+                    QuickTile.Bluetooth -> startIntent(q.bluetoothSettings())
+                    QuickTile.Airplane -> startIntent(q.airplaneSettings())
+                    QuickTile.Torch -> if (!q.toggleTorch()) toast("Não foi possível ligar a lanterna")
+                    QuickTile.DoNotDisturb -> if (!q.toggleDnd()) {
+                        toast("Permita o acesso ao Não perturbe para o Glass Launcher")
+                        startIntent(q.dndAccessSettings())
+                    }
+                    QuickTile.Ringer -> if (!q.cycleRinger()) toast("O Android não deixou mudar o som")
+                    QuickTile.Rotation -> if (!q.toggleRotation()) askWriteSettings()
+                }
+            }
+
+            override fun tileSettings(tile: QuickTile) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                val intent = when (tile) {
+                    QuickTile.Wifi -> Intent(Settings.ACTION_WIFI_SETTINGS)
+                    QuickTile.Data -> Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+                    QuickTile.Bluetooth -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                    QuickTile.Airplane -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+                    QuickTile.Torch -> return
+                    QuickTile.DoNotDisturb -> if (vm.quick.canChangeDnd()) {
+                        Intent("android.settings.ZEN_MODE_SETTINGS")
+                    } else {
+                        vm.quick.dndAccessSettings()
+                    }
+                    QuickTile.Ringer -> Intent(Settings.ACTION_SOUND_SETTINGS)
+                    QuickTile.Rotation -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+                }
+                if (!startIntent(intent)) startIntent(Intent(Settings.ACTION_SETTINGS))
+            }
+
+            override fun brightness(value: Float) {
+                if (!vm.quick.setBrightness(value)) askWriteSettings()
+            }
+
+            override fun autoBrightness() {
+                if (!vm.quick.toggleAutoBrightness()) askWriteSettings()
+            }
+
+            override fun volume(): Float = vm.volume.level()
+            override fun setVolume(value: Float): Float = vm.volume.set(value)
+            override fun openSettings() {
+                startIntent(Intent(Settings.ACTION_SETTINGS))
+            }
+
+            override fun systemShade() {
+                settlePanel(false, 0f)
+                SystemActions.expandNotifications(context)
+            }
+
+            override fun openNotice(notice: Notice) {
+                val open = notice.open
+                if (open == null) {
+                    context.packageManager.getLaunchIntentForPackage(notice.packageName)?.let(::startIntent)
+                } else {
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            val options = ActivityOptions.makeBasic()
+                                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                            open.send(context, 0, null, null, null, null, options.toBundle())
+                        } else {
+                            open.send()
+                        }
+                    }.onFailure { context.packageManager.getLaunchIntentForPackage(notice.packageName)?.let(::startIntent) }
+                }
+                if (notice.autoCancel) LiveNotifications.cancel(notice.key)
+                settlePanel(false, 0f)
+            }
+
+            override fun dismissNotice(notice: Notice) = LiveNotifications.cancel(notice.key)
+            override fun clearAll() = LiveNotifications.cancelAll()
+
+            override fun grantAccess() {
+                settlePanel(false, 0f)
+                sheet = Sheet.Music
+            }
+
+            override fun mediaPlayPause() = vm.media.playPause()
+            override fun mediaNext() = vm.media.next()
+            override fun mediaPrevious() = vm.media.previous()
+
+            override fun mediaOpen() {
+                settlePanel(false, 0f)
+                if (!vm.media.openPlayer()) toast("Abra um app de música para controlar por aqui")
             }
         }
     }
@@ -558,7 +1029,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
         when (payload) {
             is DragPayload.App -> buildList {
                 if (payload.from !is Slot.Drawer) add(DropZone.Remove)
-                if (!vm.apps.isSystemApp(payload.app)) add(DropZone.Uninstall)
+                if (payload.app.isApp && !vm.apps.isSystemApp(payload.app)) add(DropZone.Uninstall)
             }
             else -> listOf(DropZone.Remove)
         }
@@ -567,9 +1038,14 @@ fun LauncherRoot(vm: LauncherViewModel) {
         menu = null
         focusManager.clearFocus()
         when (payload) {
-            is DragPayload.App -> if (payload.from == Slot.Drawer) {
-                pickFor = null
-                drawerOpen = false
+            is DragPayload.App -> when (payload.from) {
+                Slot.Drawer -> {
+                    pickFor = null
+                    drawerOpen = false
+                }
+                // carried out of a folder: the folder closes
+                is Slot.Folder -> openFolder = null
+                else -> Unit
             }
             is DragPayload.Widget -> edit = EditState(payload.row, payload.item)
             is DragPayload.Block -> edit = EditState(payload.block)
@@ -581,8 +1057,12 @@ fun LauncherRoot(vm: LauncherViewModel) {
             is DragPayload.App -> when (target) {
                 is DragTarget.App -> if (vm.moveApp(payload.app.key, payload.from, target.drop)) vm.layout else null
                 is DragTarget.Zone -> {
-                    if (target.zone == DropZone.Uninstall) SystemActions.uninstall(context, payload.app.packageName)
-                    else vm.place(payload.from, null)
+                    if (target.zone == DropZone.Uninstall) {
+                        SystemActions.uninstall(context, payload.app.packageName)
+                    } else {
+                        vm.place(payload.from, null)
+                        if (payload.app.isDrawerButton) toast(DRAWER_BUTTON_GONE)
+                    }
                     null
                 }
                 is DragTarget.Block -> null
@@ -632,9 +1112,20 @@ fun LauncherRoot(vm: LauncherViewModel) {
     // the icons of the drawer are made before it is opened
     val density = LocalDensity.current
     val drawerIconPx = with(density) { (drawerTileSize(settings.columns, settings.iconScale) * 0.8f).roundToPx() }
-    LaunchedEffect(allApps, drawerIconPx) {
+    val libraryStyle = settings.drawerStyle == DrawerStyle.Library
+    LaunchedEffect(allApps, drawerIconPx, libraryStyle) {
         delay(800)
-        vm.icons.preload(allApps.map { it.key }, drawerIconPx)
+        if (!libraryStyle) vm.icons.preload(allApps.map { it.key }, drawerIconPx)
+    }
+    // the library: the big apps of each folder and the small ones of its corner
+    LaunchedEffect(library, rootWidth, libraryStyle) {
+        if (!libraryStyle || rootWidth <= 0f) return@LaunchedEffect
+        delay(800)
+        val m = LibraryMetrics(with(density) { rootWidth.toDp() })
+        val big = with(density) { m.bigIcon.roundToPx() }
+        val small = with(density) { m.smallIcon.roundToPx() }
+        vm.icons.preload(library.flatMap { folder -> folder.apps.take(4).map { it.key } }.distinct(), big)
+        vm.icons.preload(library.flatMap { folder -> folder.apps.drop(3).take(4).map { it.key } }.distinct(), small)
     }
 
     val hosted: HostedContent = remember {
@@ -656,22 +1147,53 @@ fun LauncherRoot(vm: LauncherViewModel) {
     // the sheet shown last (its look is kept while it slides away)
     val lastSheet = remember { arrayOfNulls<Sheet>(1) }
     if (sheet != null) lastSheet[0] = sheet
+    // the menus are frosted glass: what is behind them blurs (not behind the appearance sliders, to see them work)
+    val frostedSheet = (sheet != null && sheet != Sheet.Appearance) || menu != null
+    LaunchedEffect(frostedSheet) {
+        sheetFrost.animateTo(if (frostedSheet) 1f else 0f, tween(if (frostedSheet) 320 else 240, easing = FastOutSlowInEasing))
+    }
 
+    // the control center listens to the switches only while it shows
+    LifecycleStartEffect(panelHidden) {
+        val listening = !panelHidden
+        if (listening) vm.quick.start()
+        onStopOrDispose { if (listening) vm.quick.stop() }
+    }
+    val quick by vm.quick.state.collectAsStateWithLifecycle()
+    val shade by LiveNotifications.shade.collectAsStateWithLifecycle()
+
+    val badgeCounts by LiveNotifications.badges.collectAsStateWithLifecycle()
+    val badges = remember(badgeCounts, settings.badges) { Badges(badgeCounts, settings.badges) }
+    // the icons in the launcher's colour: other pictures, so every icon is loaded again
+    // the icons with a background take the roundness of the glass tiles, so that they fit in them
+    val iconTheme = IconTheme(
+        settings.themedIcons, settings.themedAll, theme.themedIcon.toArgb(),
+        corner = IconTheme.cornerFor(TILE_CORNER * settings.glass.cornerScale),
+    )
+    vm.icons.theme = iconTheme
     CompositionLocalProvider(
         LocalIconSource provides vm.icons,
-        LocalIconVersion provides iconVersion,
+        LocalIconVersion provides iconVersion * 31 + iconTheme.hashCode(),
+        LocalFolders provides shownHome.layout.folders,
+        LocalBadges provides badges,
+        LocalCascade provides cascade,
     ) {
         WallpaperBackdrop(
             sharp = wallpaper?.sharp,
             blurred = wallpaper?.blurred,
+            modifier = screenLayer,
             settings = settings.glass,
             theme = theme,
             glassDarkening = wallpaper?.tone?.glassDarkening ?: 0f,
+            frost = frost,
         ) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .onSizeChanged { rootHeight = it.height.toFloat().coerceAtLeast(1f) }
+                    .onSizeChanged {
+                        rootHeight = it.height.toFloat().coerceAtLeast(1f)
+                        rootWidth = it.width.toFloat()
+                    }
                     .dragHost(drag),
             ) {
                 HomeScreen(
@@ -735,8 +1257,58 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 AppDragSource { app, start -> drag.start(DragPayload.App(app, Slot.Drawer), start) }
                             },
                             visible = !drawerHidden,
+                            style = settings.drawerStyle,
+                            library = library,
+                            arranging = arrangingLibrary,
+                            onArranging = { arrangingLibrary = it },
+                            onArranged = vm::arrangeLibrary,
+                            onResetOrder = if (settings.libraryOrder.isNotEmpty()) vm::resetLibraryOrder else null,
                         )
                     }
+                }
+
+                FolderPopup(
+                    open = openFolder,
+                    model = shownHome,
+                    settings = settings,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
+                    onClose = {
+                        focusManager.clearFocus()
+                        openFolder = null
+                    },
+                    onApp = { app, bounds ->
+                        openFolder = null
+                        launch(app, bounds)
+                    },
+                    onAppMenu = { app, slot -> actions.appMenu(app, slot) },
+                    onRename = vm::renameFolder,
+                    drag = drag,
+                )
+
+                // the control center, pulled down over the home screen
+                if (!panelHidden) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = panelProgress.value.coerceIn(0f, 1f) }
+                            .background(Color.Black.copy(alpha = 0.3f)),
+                    )
+                    ControlCenter(
+                        data = ControlCenterData(
+                            now = now,
+                            is24h = is24h,
+                            battery = battery,
+                            quick = quick,
+                            media = media,
+                            notices = shade,
+                            hasAccess = media.hasAccess,
+                        ),
+                        actions = panelActions,
+                        progress = { panelProgress.value },
+                        topInset = topInset,
+                        bottomInset = bottomInset,
+                    )
                 }
 
                 if (settings.showFps) {
@@ -754,7 +1326,21 @@ fun LauncherRoot(vm: LauncherViewModel) {
                     val app = current.app
                     if (app != null) AppSheetHeader(app, home.label(app)) else SheetTitle("Espaço livre")
                     when (val slot = current.slot) {
-                        is Slot.Grid, is Slot.Dock -> {
+                        is Slot.Grid, is Slot.Dock -> if (app?.isFolder == true) {
+                            SheetRow("Renomear pasta", { pencil(it) }) {
+                                menu = null
+                                openFolder = OpenFolder(app.key, rename = true)
+                            }
+                            SheetRow("Desfazer pasta", { swap(it) }) {
+                                menu = null
+                                vm.undoFolder(app.key)
+                            }
+                            SheetRow("Remover daqui", { close(it) }) {
+                                menu = null
+                                vm.place(slot, null)
+                                toast("Os apps continuam na gaveta")
+                            }
+                        } else {
                             SheetRow(if (app != null) "Trocar app" else "Escolher app", { swap(it) }) {
                                 menu = null
                                 pickFor = slot
@@ -764,6 +1350,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 SheetRow(if (app != null) "Remover daqui" else "Tirar este espaço", { close(it) }) {
                                     menu = null
                                     if (app == null && slot is Slot.Grid) vm.removeGridSlot(slot) else vm.place(slot, null)
+                                    if (app?.isDrawerButton == true) toast(DRAWER_BUTTON_GONE)
                                 }
                             }
                             if (slot is Slot.Grid) {
@@ -773,14 +1360,26 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 }
                             }
                         }
+                        is Slot.Folder -> {
+                            SheetRow("Tirar da pasta", { homeGlyph(it) }) {
+                                menu = null
+                                vm.takeOutOfFolder(slot)
+                            }
+                        }
                         Slot.Drawer -> if (app != null) {
                             SheetRow("Adicionar à tela inicial", { homeGlyph(it) }) {
                                 menu = null
                                 toast(if (vm.addToHome(app)) "Adicionado à tela inicial" else "Já está na tela inicial")
                             }
+                            if (libraryStyle && pickFor == null) {
+                                SheetRow("Organizar pastas", { arrangeGlyph(it) }, "Mude as pastas da biblioteca de lugar") {
+                                    menu = null
+                                    arrangingLibrary = true
+                                }
+                            }
                         }
                     }
-                    if (app != null) {
+                    if (app != null && app.isApp) {
                         SheetRow("Informações do app", { info(it) }) {
                             menu = null
                             vm.apps.openDetails(app)
@@ -818,7 +1417,17 @@ fun LauncherRoot(vm: LauncherViewModel) {
                             onSettings = { sheet = Sheet.Settings },
                         )
 
-                        Sheet.Appearance -> AppearanceContent(settings, vm::updateSettings)
+                        Sheet.Appearance -> AppearanceContent(
+                            settings,
+                            notificationAccess = media.hasAccess,
+                            update = vm::updateSettings,
+                            onArrangeLibrary = {
+                                sheet = null
+                                pickFor = null
+                                arrangingLibrary = true
+                                drawerOpen = true
+                            },
+                        )
 
                         Sheet.Wallpaper -> WallpaperContent(
                             source = remember(wallpaper, systemProblem) { vm.wallpapers.source },
@@ -872,6 +1481,33 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 sheet = null
                                 SystemActions.openUrl(context, SystemActions.RELEASES_URL)
                             },
+                            drawerButton = home.layout.hasDrawerButton,
+                            onDrawerButton = { vm.setDrawerButton(!home.layout.hasDrawerButton) },
+                            volumeEverywhere = volumeEverywhere,
+                            onVolumeEverywhere = { sheet = Sheet.Volume },
+                            onIsland = { sheet = Sheet.Island },
+                        )
+
+                        Sheet.Island -> IslandSettingsContent(
+                            settings = settings,
+                            update = vm::updateSettings,
+                            serviceOn = volumeEverywhere,
+                            notificationAccess = media.hasAccess,
+                            onService = { sheet = Sheet.Volume },
+                            onAccess = { sheet = Sheet.Music },
+                            canHideHeadsUp = remember(settings.islandHideHeadsUp) { HeadsUp.canChange(context) },
+                            onCopyCommand = {
+                                val command = HeadsUp.grantCommand(context.packageName)
+                                context.getSystemService(ClipboardManager::class.java)
+                                    ?.setPrimaryClip(ClipData.newPlainText("adb", command))
+                                toast("Comando copiado: cole no terminal do computador")
+                            },
+                        )
+
+                        Sheet.Volume -> VolumeContent(
+                            isOn = volumeEverywhere,
+                            onAccessibility = { SystemActions.openAccessibility(context) },
+                            onAppInfo = { SystemActions.openAppSettings(context) },
                         )
 
                         Sheet.Music -> MusicContent(
@@ -929,9 +1565,33 @@ fun LauncherRoot(vm: LauncherViewModel) {
                         }
                     }
                 }
+
+                // the volume keys: a glass bar by the side buttons, like the iPhone's
+                if (settings.volumeHud) {
+                    VolumeHud(
+                        events = vm.volumeEvents,
+                        initialLevel = vm.volume::level,
+                        onSet = vm.volume::set,
+                        left = settings.volumeSide == VolumeSide.Left,
+                        modifier = Modifier.fillMaxSize(),
+                        levels = vm.volume,
+                    )
+                }
             }
         }
     }
+}
+
+/** How long each screen effect takes, and how it moves. */
+private fun entranceSpec(effect: ScreenEffect): AnimationSpec<Float> = when (effect) {
+    ScreenEffect.Zoom -> spring(dampingRatio = 0.75f, stiffness = 260f)
+    ScreenEffect.Rise -> spring(dampingRatio = 0.82f, stiffness = 220f)
+    ScreenEffect.Blur -> tween(560, easing = FastOutSlowInEasing)
+    // each row has its own easing
+    ScreenEffect.Cascade -> tween(760, easing = LinearEasing)
+    ScreenEffect.Reveal -> tween(540, easing = FastOutSlowInEasing)
+    ScreenEffect.Fade -> tween(420, easing = LinearOutSlowInEasing)
+    ScreenEffect.None -> snap()
 }
 
 /** Another app's widget, on glass (or as it is). */
@@ -967,3 +1627,6 @@ private fun HostedWidget(vm: LauncherViewModel, item: WidgetItem.Hosted, modifie
         Box(modifier) { content() }
     }
 }
+
+/** A rectangle of the screen (window px) as Compose has them. */
+private fun AndroidRect.toRect() = androidx.compose.ui.geometry.Rect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())

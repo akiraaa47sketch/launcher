@@ -3,6 +3,7 @@ package io.github.akiraaa47sketch.launcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -15,8 +16,12 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.geometry.Offset
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.akiraaa47sketch.launcher.data.PageEffect
+import io.github.akiraaa47sketch.launcher.data.ScreenEffect
 import io.github.akiraaa47sketch.launcher.data.WidgetRow
+import android.media.AudioManager
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,12 +70,17 @@ class LauncherFlowTest {
         // the animations, further down
         val vm = compose.activity.viewModels()
         // (the chips scroll sideways: the sheet is scrolled to the row under them)
-        compose.onNodeWithText("Zoom ao voltar").performScrollTo()
+        compose.onNodeWithText("Ao sair de um app").performScrollTo()
         compose.onNodeWithText("Cartas").performClick()
-        compose.onNodeWithText("Zoom ao voltar").performClick()
+        // the first row of screen effects is the one after an app; the second, after unlocking
+        compose.onNodeWithText("Ao desbloquear o celular").performScrollTo()
+        compose.onAllNodesWithText("Nenhum")[0].performClick()
+        compose.onNodeWithText("Voltar ao visual original").performScrollTo()
+        compose.onAllNodesWithText("Zoom")[1].performClick()
         compose.waitForIdle()
         assertEquals(PageEffect.Cards, vm.settings.value.pageEffect)
-        assertEquals(false, vm.settings.value.zoomOnReturn)
+        assertEquals(ScreenEffect.None, vm.settings.value.returnEffect)
+        assertEquals(ScreenEffect.Zoom, vm.settings.value.unlockEffect)
         compose.onRoot().captureRoboImage("screenshots/flow_animations.png")
     }
 
@@ -199,6 +209,42 @@ class LauncherFlowTest {
         compose.waitForIdle()
         compose.onNodeWithText("Do celular").assertExists()
         compose.onRoot().captureRoboImage("screenshots/flow_wallpaper.png")
+    }
+
+    /** The volume keys on the home screen: the glass bar instead of the system's. */
+    @Test
+    fun volumeKeysShowTheGlassBar() {
+        val audio = compose.activity.getSystemService(AudioManager::class.java)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, max / 2, 0)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Volume").assertDoesNotExist()
+        fun press(code: Int): Boolean {
+            var taken = false
+            compose.runOnUiThread {
+                taken = compose.activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)) and
+                    compose.activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            }
+            return taken
+        }
+        assertTrue(press(KeyEvent.KEYCODE_VOLUME_UP))
+        assertTrue(press(KeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(max / 2 + 2, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithContentDescription("Volume").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/flow_volume.png")
+        // it goes away by itself
+        compose.mainClock.advanceTimeBy(2500)
+        compose.onNodeWithContentDescription("Volume").assertDoesNotExist()
+
+        // turned off, the keys go to the system as before
+        compose.runOnUiThread { compose.activity.viewModels().updateSettings { it.copy(volumeHud = false) } }
+        compose.waitForIdle()
+        assertFalse(compose.activity.viewModels().handlesVolumeKeys())
+        press(KeyEvent.KEYCODE_VOLUME_DOWN)
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithContentDescription("Volume").assertDoesNotExist()
+        compose.runOnUiThread { compose.activity.viewModels().updateSettings { it.copy(volumeHud = true) } }
     }
 
     private fun MainActivity.viewModels(): LauncherViewModel =
