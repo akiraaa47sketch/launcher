@@ -52,6 +52,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import io.github.akiraaa47sketch.launcher.ui.motion.NoStretch
+import io.github.akiraaa47sketch.launcher.ui.motion.feelItem
+import io.github.akiraaa47sketch.launcher.ui.motion.watchFinger
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -367,10 +370,15 @@ internal fun LibraryFolders(
             },
     ) {
         val m = remember(maxWidth) { LibraryMetrics(maxWidth) }
+        val feel = rememberDrawerFeel()
+        NoStretch {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             state = state,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(feel.connection)
+                .watchFinger(feel),
             contentPadding = PaddingValues(start = m.side, end = m.side, top = 6.dp, bottom = bottomInset + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(m.gap),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -382,6 +390,7 @@ internal fun LibraryFolders(
                     Modifier
                         .zIndex(if (carried || dropped == id) 1f else 0f)
                         .animateItem(fadeInSpec = null, placementSpec = if (carried) null else ReflowSpring, fadeOutSpec = null)
+                        .then(if (carried) Modifier else Modifier.feelItem(feel))
                         .onPlaced { places[id] = it }
                         .graphicsLayer {
                             // row by row while the drawer opens
@@ -440,6 +449,7 @@ internal fun LibraryFolders(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -857,24 +867,31 @@ internal fun AppList(
     }
     var active by remember { mutableStateOf<String?>(null) }
     val theme = LocalTheme.current
+    val feel = rememberDrawerFeel()
     Box(modifier) {
+        NoStretch {
         LazyColumn(
             state = state,
             modifier = Modifier
                 .fillMaxSize()
-                .imePadding(),
+                .imePadding()
+                .nestedScroll(feel.connection)
+                .watchFinger(feel),
             contentPadding = PaddingValues(start = 22.dp, end = 40.dp, top = 4.dp, bottom = bottomInset + 24.dp),
         ) {
             items(entries, key = { it.key }, contentType = { if (it is LetterEntry) 0 else 1 }) { entry ->
-                when (entry) {
-                    is LetterEntry -> BasicText(
-                        entry.letter,
-                        style = textStyle(14.dp.textSize(), theme.textSecondary, FontWeight.Medium),
-                        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
-                    )
-                    is AppEntry -> AppRow(entry.app, entry.label, onApp, onAppLongPress, dragSource)
+                Box(Modifier.feelItem(feel)) {
+                    when (entry) {
+                        is LetterEntry -> BasicText(
+                            entry.letter,
+                            style = textStyle(14.dp.textSize(), theme.textSecondary, FontWeight.Medium),
+                            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                        )
+                        is AppEntry -> AppRow(entry.app, entry.label, onApp, onAppLongPress, dragSource)
+                    }
                 }
             }
+        }
         }
         if (!searching) {
             LetterIndex(

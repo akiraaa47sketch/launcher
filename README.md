@@ -239,6 +239,18 @@ assentam sem tremer.
 - Ao **tocar** num app ou botão, ele afunda na hora e volta com um pequeno
   quique.
 - Os **apps abrem crescendo a partir do ícone**.
+- **Páginas da tela inicial:** elas param numa mola macia. Com o efeito
+  *Deslizar*, as linhas chegam uma depois da outra: a página que entra traz
+  primeiro os widgets do topo, e a que sai leva primeiro os apps de baixo.
+  Antes da primeira página e depois da última, as páginas **cedem como
+  borracha** e voltam ao soltar, como no iPhone (no lugar do esticar do
+  Android).
+- **Rolagem da gaveta** (Biblioteca, lista A–Z e grade): no fim da lista, ela
+  cede como borracha. Uma rolagem rápida que bate no começo ou no fim passa um
+  pouco e **quica de volta**. Enquanto você rola, os apps mais longe do dedo
+  **ficam um pouquinho para trás**, como se estivessem presos por molas, e se
+  acomodam quando a lista para. Puxar para baixo no topo continua fechando a
+  gaveta.
 
 ## Papel de parede
 
@@ -351,6 +363,13 @@ progresso, ⏮ ⏯ ⏭ e escolher onde tocar); dentro dela, toque na capa ou no 
 para ir ao app. **Puxe para cima** ou toque fora para fechar. Ela some com a
 tela apagada e com o celular deitado (vídeos e jogos). A janela da ilha tem
 sempre a mesma largura, então ela abre e fecha sem pular para os lados.
+
+**Movimento da ilha:** ela segue o dedo como borracha. Puxada para baixo, ela
+estica (mais alta e um pouco mais larga); puxada para cima, encolhe. Ao soltar,
+ela volta com um quique ou continua direto para o que o gesto abriu. Ao abrir,
+ela primeiro se alarga e depois desce. Ao fechar, ela primeiro sobe e depois
+estreita. Ela sai da câmera com um "pop", e o conteúdo novo entra em foco (no
+Android 12 ou mais novo, com desfoque) enquanto o antigo se desfaz.
 
 **Configurações → Ilha** tem uma página só dela:
 

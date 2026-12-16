@@ -22,6 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import io.github.akiraaa47sketch.launcher.ui.motion.NoStretch
+import androidx.compose.foundation.gestures.Orientation
+import io.github.akiraaa47sketch.launcher.ui.motion.ScrollFeel
+import io.github.akiraaa47sketch.launcher.ui.motion.feelItem
+import io.github.akiraaa47sketch.launcher.ui.motion.rememberScrollFeel
+import io.github.akiraaa47sketch.launcher.ui.motion.watchFinger
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -493,12 +499,16 @@ private fun AppGridContent(
     dragSource: AppDragSource?,
 ) {
     val rise = with(LocalDensity.current) { 36.dp.toPx() }
+    val feel = rememberDrawerFeel()
+    NoStretch {
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = Modifier
             .fillMaxSize()
-            .imePadding(),
+            .imePadding()
+            .nestedScroll(feel.connection)
+            .watchFinger(feel),
         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = bottomInset + 24.dp),
     ) {
         itemsIndexed(apps, key = { _, app -> app.key }, contentType = { _, _ -> "app" }) { index, app ->
@@ -514,6 +524,7 @@ private fun AppGridContent(
                 onLongClick = { onAppLongPress(app) },
                 dragSource = dragSource,
                 modifier = Modifier
+                    .feelItem(feel)
                     .padding(top = 6.dp)
                     .graphicsLayer {
                         // row by row while the drawer opens: the first rows on screen first
@@ -523,7 +534,17 @@ private fun AppGridContent(
             )
         }
     }
+    }
 }
+
+/**
+ * How the lists of the drawer scroll: they give like rubber at the bottom and bounce when
+ * a fling hits an end, and the apps away from the finger trail a little behind it. (A pull
+ * down from the top is the drawer's: it closes.)
+ */
+@Composable
+internal fun rememberDrawerFeel(): ScrollFeel =
+    rememberScrollFeel(Orientation.Vertical, reach = 64.dp, trail = 14.dp, pullStart = false)
 
 /** How an item of row [row] (counted from the top of the screen) comes in while the drawer opens. */
 internal fun androidx.compose.ui.graphics.GraphicsLayerScope.entrance(progress: Float, row: Int, rise: Float) {

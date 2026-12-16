@@ -2,6 +2,14 @@ package io.github.akiraaa47sketch.launcher.ui.island
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.os.Build
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import kotlin.math.tanh
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -334,8 +342,33 @@ data class IslandLook(
 /** The clock of the island's times (a fixed one in tests). */
 val LocalIslandClock = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
 
-/** A lively spring, like the iPhone's island. */
-private val Morph = spring<Float>(dampingRatio = 0.68f, stiffness = 380f, visibilityThreshold = 0.5f)
+/** The content of the island grows into place on a spring. */
+private val ContentIn = spring<Float>(dampingRatio = 0.72f, stiffness = 380f)
+
+/**
+ * The island's springs, like the iPhone's. Growing, it spreads out first and then pours
+ * down with a little bounce; shrinking, it draws up first and then narrows, without one.
+ */
+private val GrowWide = spring<Float>(dampingRatio = 0.64f, stiffness = 420f, visibilityThreshold = 0.5f)
+private val GrowTall = spring<Float>(dampingRatio = 0.7f, stiffness = 300f, visibilityThreshold = 0.5f)
+private val ShrinkTall = spring<Float>(dampingRatio = 0.88f, stiffness = 520f, visibilityThreshold = 0.5f)
+private val ShrinkWide = spring<Float>(dampingRatio = 0.76f, stiffness = 380f, visibilityThreshold = 0.5f)
+
+/** Out of the camera it pops; back into it, it goes quietly. */
+private val PopOut = spring<Float>(dampingRatio = 0.56f, stiffness = 460f, visibilityThreshold = 0.5f)
+private val GoIn = spring<Float>(dampingRatio = 0.92f, stiffness = 620f, visibilityThreshold = 0.5f)
+
+/** Let go, the island stretched by the finger springs back. */
+private val StretchBack = spring<Float>(dampingRatio = 0.5f, stiffness = 520f, visibilityThreshold = 0.5f)
+
+/** The second part of a morph starts this much later (ms). */
+private const val MORPH_LAG_MS = 28L
+
+/**
+ * How much the island gives to a finger pulling it [d] px (down: +, up: −): a lot at first,
+ * less and less, never more than [limit] (like rubber).
+ */
+internal fun rubber(d: Float, limit: Float): Float = if (limit <= 0f) 0f else limit * tanh(d / (limit * 2.4f))
 
 private val Green = Color(0xFF32D74B)
 private val Orange = Color(0xFFFF9F0A)
@@ -396,6 +429,10 @@ fun Island(
     look: IslandLook = IslandLook(),
     pressed: Boolean = false,
     replying: Boolean = false,
+    /** A finger drags the small island (from the window over it): how far down (px, − up). */
+    pull: () -> Float = { 0f },
+    /** The finger dragging the small island is still on it. */
+    pulling: Boolean = false,
     onWindow: (IntSize) -> Unit = {},
     onSettled: (IntSize?) -> Unit = {},
     onGone: () -> Unit = {},
@@ -417,20 +454,75 @@ fun Island(
     val haptics = LocalHapticFeedback.current
     val squeeze by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = 0.55f, stiffness = 900f), label = "press")
 
+    // the island has stopped where it should be (a stretch may then make the window small again)
+    val settledNow = remember { booleanArrayOf(false) }
     LaunchedEffect(target, hidden) {
+        settledNow[0] = false
         currentOnSettled(null)
         // the window first grows to hold the island as it is and as it will be
         currentOnWindow(sizes.window(max(height.value, target.height)))
+        val fromCamera = width.value <= sizes.dot + 1f && height.value <= sizes.dot + 1f
+        val growing = target.width * target.height >= width.value * height.value
         coroutineScope {
-            launch { width.animateTo(target.width, Morph) }
-            launch { height.animateTo(target.height, Morph) }
+            when {
+                hidden -> {
+                    launch { width.animateTo(target.width, GoIn) }
+                    launch { height.animateTo(target.height, GoIn) }
+                }
+                fromCamera -> {
+                    launch { width.animateTo(target.width, PopOut) }
+                    launch { height.animateTo(target.height, PopOut) }
+                }
+                growing -> {
+                    // wider first, then taller
+                    launch { width.animateTo(target.width, GrowWide) }
+                    launch {
+                        if (target.height > height.value) delay(MORPH_LAG_MS)
+                        height.animateTo(target.height, GrowTall)
+                    }
+                }
+                else -> {
+                    // shorter first, then narrower
+                    launch { height.animateTo(target.height, ShrinkTall) }
+                    launch {
+                        if (target.height < height.value) delay(MORPH_LAG_MS)
+                        width.animateTo(target.width, ShrinkWide)
+                    }
+                }
+            }
             launch { shown.animateTo(if (hidden) 0f else 1f, if (hidden) tween(150, delayMillis = 150) else tween(90)) }
         }
         if (hidden) {
             currentOnGone()
         } else {
+            settledNow[0] = true
             currentOnWindow(sizes.window(target.height, settled = true))
             currentOnSettled(IntSize(target.width.roundToInt(), target.height.roundToInt()))
+        }
+    }
+
+    // a finger dragging the island stretches it (down: bigger, up: smaller), like rubber;
+    // let go, it springs back (or on into what the drag opened)
+    var fingerPull by remember { mutableFloatStateOf(0f) }
+    var fingerOn by remember { mutableStateOf(false) }
+    val stretch = remember { Animatable(0f) }
+    val currentPull by rememberUpdatedState(pull)
+    val dragging = pulling || fingerOn
+    LaunchedEffect(dragging) {
+        if (dragging) {
+            var roomy = false
+            snapshotFlow { if (pulling) currentPull() else fingerPull }.collect {
+                // pulled down: room below the island for it to grow into
+                if (it > 0f && !roomy) {
+                    roomy = true
+                    currentOnWindow(sizes.window(height.value))
+                }
+                stretch.snapTo(it)
+            }
+        } else if (stretch.value != 0f) {
+            val grew = stretch.value > 0f
+            stretch.animateTo(0f, StretchBack)
+            if (grew && settledNow[0]) currentOnWindow(sizes.window(height.value, settled = true))
         }
     }
 
@@ -442,8 +534,12 @@ fun Island(
                 .align(Alignment.TopCenter)
                 .offset { IntOffset(0, sizes.top.roundToInt()) }
                 .layout { measurable, _ ->
-                    val w = width.value.roundToInt().coerceAtLeast(1)
-                    val h = height.value.roundToInt().coerceAtLeast(1)
+                    // the finger's stretch: taller and a little wider down, shorter and narrower up
+                    val d = stretch.value
+                    val grow = rubber(max(d, 0f), sizes.pad * 0.85f)
+                    val shrink = rubber(max(-d, 0f), min(sizes.pad * 1.4f, height.value * 0.22f))
+                    val w = (width.value + grow * 0.9f - shrink * 0.6f).coerceAtMost(sizes.wide + sizes.pad).roundToInt().coerceAtLeast(1)
+                    val h = (height.value + grow - shrink).roundToInt().coerceAtLeast(1)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
                     layout(w, h) { placeable.place(0, 0) }
                 }
@@ -481,12 +577,19 @@ fun Island(
                         val gesture = when (early) {
                             null -> Gesture.LongPress
                             Gesture.SwipeDown -> {
-                                // a drag: follow it to the end, then see which way it went
-                                while (true) {
-                                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                    dy += change.positionChange().y
-                                    change.consume()
-                                    if (!change.pressed) break
+                                // a drag: the island follows it to the end, then see which way it went
+                                fingerPull = dy
+                                fingerOn = true
+                                try {
+                                    while (true) {
+                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                        dy += change.positionChange().y
+                                        fingerPull = dy
+                                        change.consume()
+                                        if (!change.pressed) break
+                                    }
+                                } finally {
+                                    fingerOn = false
                                 }
                                 when {
                                     dy > swipe -> Gesture.SwipeDown
@@ -515,8 +618,9 @@ fun Island(
                 targetState = show,
                 contentKey = ::contentKey,
                 transitionSpec = {
-                    (fadeIn(tween(200, delayMillis = 90)) + scaleIn(tween(260, delayMillis = 60), initialScale = 0.9f))
-                        .togetherWith(fadeOut(tween(90)) + scaleOut(tween(160), targetScale = 0.92f))
+                    // the new content comes into focus as the island takes its shape; the old one blurs away
+                    (fadeIn(tween(220, delayMillis = 70)) + scaleIn(ContentIn, initialScale = 0.84f))
+                        .togetherWith(fadeOut(tween(110)) + scaleOut(tween(180), targetScale = 0.9f))
                         .using(SizeTransform(clip = false))
                 },
                 contentAlignment = Alignment.Center,
@@ -526,7 +630,18 @@ fun Island(
                 val stateLines = noticeLines((state as? IslandShow.Banner)?.notice, sizes)
                 val size = sizes.size(state, stateLines)
                 val d = LocalDensity.current
-                Box(Modifier.requiredSize(with(d) { size.width.toDp() }, with(d) { size.height.toDp() })) {
+                val focus by transition.animateFloat(
+                    transitionSpec = { if (targetState == EnterExitState.Visible) tween(300, delayMillis = 40) else tween(140) },
+                    label = "focus",
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                Box(
+                    Modifier
+                        .requiredSize(with(d) { size.width.toDp() }, with(d) { size.height.toDp() })
+                        .graphicsLayer {
+                            val blur = (1f - focus) * 9.dp.toPx()
+                            renderEffect = if (Build.VERSION.SDK_INT >= 31 && blur > 0.3f) BlurEffect(blur, blur, TileMode.Decal) else null
+                        },
+                ) {
                     IslandContent(state, sizes, actions, look, stateLines, replying)
                 }
             }

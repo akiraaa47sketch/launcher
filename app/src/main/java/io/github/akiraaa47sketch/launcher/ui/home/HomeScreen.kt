@@ -56,6 +56,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import io.github.akiraaa47sketch.launcher.ui.motion.NoStretch
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import io.github.akiraaa47sketch.launcher.ui.motion.rememberScrollFeel
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -284,6 +289,17 @@ fun HomeScreen(
     pageEffect: PageEffect = PageEffect.Slide,
 ) {
     val density = LocalDensity.current
+    val edge = rememberScrollFeel(Orientation.Horizontal, reach = 72.dp)
+    // the glass reads where it is while the rows of the pages slide one after the other
+    if (pageEffect == PageEffect.Slide) {
+        LaunchedEffect(pagerState) {
+            snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }.collect {
+                GlassPositions.refresh()
+                withFrameNanos { }
+                GlassPositions.refresh()
+            }
+        }
+    }
     // carrying something: the pages shrink a little, leaving room above them for "Remover"
     val carrying = drag?.session != null
     val springLoad = remember { Animatable(0f) }
@@ -360,6 +376,8 @@ fun HomeScreen(
                     },
             ) {
                 val topGap = max(topInset + metrics.y(14f), metrics.y(61.6f))
+                // past the first and the last page the pages give like rubber (instead of Android's stretch)
+                NoStretch {
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
@@ -373,21 +391,31 @@ fun HomeScreen(
                             scaleX = shrink
                             scaleY = shrink
                             transformOrigin = TransformOrigin(0.5f, 1f)
-                        },
+                        }
+                        .nestedScroll(edge.connection),
                     beyondViewportPageCount = 1,
                     key = { it },
+                    flingBehavior = PagerDefaults.flingBehavior(pagerState, snapAnimationSpec = PageSnap),
                 ) { page ->
                     val blocks = model.layout.pages.getOrNull(page)?.blocks.orEmpty()
                     ReflowColumn(
                         Modifier
                             .fillMaxSize()
+                            // (moved inside the pager, so that the finger it follows isn't moved with it)
+                            .graphicsLayer { translationX = edge.offset }
                             .pageEffect(pageEffect, pagerState, page)
                             .dragSpot(drag, SpotInfo.Page(page)),
                     ) {
                         Spacer(Modifier.layoutId("top").height(topGap))
                         blocks.forEachIndexed { index, block ->
                             key(block.id) {
-                                Box(Modifier.layoutId(block.id).padding(top = metrics.y(block.gap)).cascadeIn(cascade, index)) {
+                                Box(
+                                    Modifier
+                                        .layoutId(block.id)
+                                        .padding(top = metrics.y(block.gap))
+                                        .cascadeIn(cascade, index)
+                                        .slideCascade(pageEffect, pagerState, page, index),
+                                ) {
                                     when (block) {
                                         is WidgetRow -> WidgetRowView(block, page, model.layout, data, actions, edit, editActions, hosted, drag)
                                         is AppGrid -> AppGridView(block, page, model, settings, actions, edit, editActions, drag)
@@ -397,6 +425,7 @@ fun HomeScreen(
                         }
                         if (editing && blocks.isEmpty()) Box(Modifier.layoutId("hint")) { EmptyPageHint() }
                     }
+                }
                 }
                 PageDots(
                     count = pagerState.pageCount,
@@ -1162,6 +1191,23 @@ private fun BottomBar(
         }
     }
 }
+
+/** A page settles on a soft spring, with the slightest overshoot. */
+private val PageSnap = spring<Float>(dampingRatio = 0.84f, stiffness = 300f, visibilityThreshold = 0.5f)
+
+/**
+ * With [PageEffect.Slide], the rows of a page slide one a little after the other: a page
+ * coming in brings its top row first, a page going away takes its bottom row first, and
+ * they meet again where the page stops.
+ */
+private fun Modifier.slideCascade(effect: PageEffect, state: PagerState, page: Int, row: Int): Modifier =
+    if (effect != PageEffect.Slide) this else graphicsLayer {
+        val f = state.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
+        if (f != 0f) translationX = f * size.width * SLIDE_CASCADE * (row + 1).coerceAtMost(5)
+    }
+
+/** How far apart the rows of a sliding page are, a share of the width per row. */
+private const val SLIDE_CASCADE = 0.028f
 
 /** How a page looks while it slides: [PageEffect.Slide] leaves it as it is. */
 private fun Modifier.pageEffect(effect: PageEffect, state: PagerState, page: Int): Modifier =

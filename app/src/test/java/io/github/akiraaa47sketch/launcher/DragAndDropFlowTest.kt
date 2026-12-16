@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.lifecycle.ViewModelProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.akiraaa47sketch.launcher.data.AppGrid
@@ -189,6 +190,37 @@ class DragAndDropFlowTest {
     }
 
     // ------------------------------------------------------------------ tests
+
+    /** Past the first page the pages give like rubber and come back; a swipe goes to the next page. */
+    @Test
+    fun thePagesGiveAtTheEnds() {
+        skipFirstStart()
+        val rest = bounds("App 01")
+        val density = compose.activity.resources.displayMetrics.density
+        val start = Offset(rest.center.x, rest.bottom + 40f * density)
+        finger = start
+        compose.onRoot().performTouchInput { down(start) }
+        moveTo(start + Offset(300f * density, 0f))
+        // to the right with the finger, but much less than it went
+        val pulled = bounds("App 01").left - rest.left
+        assertTrue("pulled $pulled", pulled > 8f * density)
+        assertTrue("pulled $pulled", pulled < 72f * density)
+        drop()
+        assertEquals(rest.left, bounds("App 01").left, 1f)
+        // halfway to the second page: its rows come in one a little after the other
+        finger = start
+        compose.onRoot().performTouchInput { down(start) }
+        moveTo(start - Offset(rest.center.x * 0.9f, 0f))
+        compose.onRoot().captureRoboImage("screenshots/home_sliding.png")
+        drop()
+        // a swipe the other way goes to the second page
+        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("App 01").fetchSemanticsNodes().none { onScreen(it.boundsInRoot) })
+        assertTrue(compose.onAllNodesWithText("App 09").fetchSemanticsNodes().any { onScreen(it.boundsInRoot) })
+    }
 
     @Test
     fun anAppGoesToTheDock() {

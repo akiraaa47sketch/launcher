@@ -190,6 +190,45 @@ class IslandScreenshotTest {
     private fun near(expected: Float, actual: Float, tolerance: Float = 2f * density) =
         assertTrue("expected $expected, was $actual", abs(expected - actual) <= tolerance)
 
+    /** A finger dragging the small island stretches it like rubber; let go, it springs back. */
+    @Test
+    fun pullingTheIslandStretchesIt() {
+        start()
+        showing(IslandShow.Compact(Live.Music(media)))
+        val island = compose.onNodeWithContentDescription("Ilha: tocando My Own Summer, Deftones")
+        val rest = island.fetchSemanticsNode().boundsInRoot
+        // pulled down a long way: taller and a little wider, never more than the room below it
+        island.performTouchInput {
+            down(center)
+            repeat(12) { moveBy(Offset(0f, 12f * density)) }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        capture("island_stretched")
+        val pulled = island.fetchSemanticsNode().boundsInRoot
+        assertTrue(pulled.height > rest.height + 4f * density)
+        assertTrue(pulled.width > rest.width)
+        assertTrue(pulled.height <= rest.height + sizes.pad)
+        // the window made room below the island first
+        assertTrue(windows.last().height > sizes.window(sizes.height, settled = true).height)
+        island.performTouchInput { up() }
+        assertEquals(listOf("expand:music"), events)
+        compose.mainClock.advanceTimeBy(1400)
+        // (the test's actions don't open it: it is back as it was)
+        near(rest.height, island.fetchSemanticsNode().boundsInRoot.height)
+        assertEquals(sizes.window(sizes.height, settled = true), windows.last())
+
+        // pulled up, it gets a little smaller
+        island.performTouchInput {
+            down(center)
+            repeat(6) { moveBy(Offset(0f, -10f * density)) }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue(island.fetchSemanticsNode().boundsInRoot.height < rest.height - 2f * density)
+        island.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(1400)
+        near(rest.height, island.fetchSemanticsNode().boundsInRoot.height)
+    }
+
     @Test
     fun music() {
         start()

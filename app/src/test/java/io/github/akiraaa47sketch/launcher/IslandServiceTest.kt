@@ -502,6 +502,7 @@ class IslandServiceTest {
         picture(island.overlayView!!, "island_window_notice")
 
         // a tap opens it to read, over the music; the window grows and a touch outside closes it
+        val opened = SystemClock.uptimeMillis()
         tap(island.touchView!!)
         assertEquals(IslandShow.Banner(message, open = true), island.show)
         val params = island.windowParams!!
@@ -510,8 +511,8 @@ class IslandServiceTest {
         val view = island.overlayView!!
         assertTrue(view.height > small)
         picture(view, "island_window_notice_open")
-        // it stays open while it is read
-        idle(IslandRules.NOTICE_MS + 1000)
+        // it stays open while it is read (counted from the tap: the clock also moves while it animates)
+        idle(opened + IslandRules.NOTICE_MS + 1000 - SystemClock.uptimeMillis())
         assertEquals(IslandShow.Banner(message, open = true), island.show)
         // a button of the notification: it does what it says, and the music comes back
         island.noticeAction(message, message.actions[0])

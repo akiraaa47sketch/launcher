@@ -37,6 +37,7 @@ import androidx.annotation.MainThread
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntSize
@@ -134,6 +135,10 @@ class IslandController(private val context: Context) : IslandActions {
 
     /** A finger on the small island (it gives a little). */
     private var pressed by mutableStateOf(false)
+
+    // a finger dragging the small island (on the window over it): how far, and whether it is still on
+    private var padPull by mutableFloatStateOf(0f)
+    private var padPulling by mutableStateOf(false)
 
     /** The user types an answer: the island's window takes the keyboard. */
     private var replying by mutableStateOf(false)
@@ -559,6 +564,8 @@ class IslandController(private val context: Context) : IslandActions {
                     look = look,
                     pressed = pressed,
                     replying = replying,
+                    pull = { padPull },
+                    pulling = padPulling,
                     onWindow = ::resize,
                     onSettled = ::settled,
                     onGone = ::gone,
@@ -606,6 +613,7 @@ class IslandController(private val context: Context) : IslandActions {
         pad = null
         settledSize = null
         pressed = false
+        padPulling = false
     }
 
     /** A gesture on the small island (from the window over it). */
@@ -620,7 +628,14 @@ class IslandController(private val context: Context) : IslandActions {
      * takes the touches on the island and the app below gets every other one.
      */
     private inner class TouchPad {
-        val view = PadView(context, ::padGesture) { pressed = it }
+        val view = PadView(
+            context,
+            ::padGesture,
+            onDrag = { dy ->
+                if (dy != null) padPull = dy
+                padPulling = dy != null
+            },
+        ) { pressed = it }
         val params = layoutParams(1, 1, BASE_FLAGS or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, "Ilha (toque)")
         var added = runCatching { windows.addView(view, params) }.isSuccess
             private set
@@ -900,12 +915,14 @@ class IslandController(private val context: Context) : IslandActions {
 
 /**
  * Takes the touches on the small island and tells what they were: a tap, a long press, or
- * a swipe down or up. [onPress] says while a finger is on it.
+ * a swipe down or up. [onPress] says while a finger is on it, [onDrag] how far it has
+ * dragged (px, − up) while it drags, and null once it lets go.
  */
 @SuppressLint("ViewConstructor")
 internal class PadView(
     context: Context,
     private val onGesture: (IslandGesture, View) -> Unit,
+    private val onDrag: (Float?) -> Unit = {},
     private val onPress: (Boolean) -> Unit,
 ) : View(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -946,12 +963,14 @@ internal class PadView(
                     removeCallbacks(longPress)
                     onPress(false)
                 }
+                if (state == 2) onDrag(dy)
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
                 onPress(false)
                 val was = state
                 state = 0
+                if (was == 2) onDrag(null)
                 when {
                     was == 1 -> performClick()
                     was == 2 && dy > swipe -> onGesture(IslandGesture.SwipeDown, this)
@@ -979,6 +998,7 @@ internal class PadView(
     fun cancel() {
         removeCallbacks(longPress)
         if (state != 0) onPress(false)
+        if (state == 2) onDrag(null)
         state = 0
     }
 }
