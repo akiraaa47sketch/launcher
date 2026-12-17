@@ -1,5 +1,6 @@
 package io.github.akiraaa47sketch.launcher.data
 
+import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,7 +10,10 @@ import android.media.MediaRouter2
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -23,6 +27,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.delay
 import io.github.akiraaa47sketch.launcher.media.MediaListenerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +53,18 @@ data class MediaState(
     val shuffle: Boolean = false,
     /** Nothing is playing: title, artist and art are those of the last song played. */
     val remembered: Boolean = false,
+    /** The album of the song. */
+    val album: String = "",
+    /** The artist of the album (the song's artist when the player doesn't tell). */
+    val albumArtist: String = "",
+    /** [PlaybackStateCompat.REPEAT_MODE_NONE], [PlaybackStateCompat.REPEAT_MODE_ONE] or ALL. */
+    val repeat: Int = PlaybackStateCompat.REPEAT_MODE_NONE,
+    /** What plays next (the songs of the album, of the playlist…), when the player tells. */
+    val queue: List<QueueEntry> = emptyList(),
+    /** The song of [queue] playing. */
+    val queueId: Long = -1L,
+    /** The player's own buttons (like, radio…), as its notification has them. */
+    val extras: List<PlayerAction> = emptyList(),
 ) {
     fun positionAt(elapsedRealtime: Long): Long {
         if (!isPlaying || updatedAt == 0L) return position
@@ -54,6 +73,26 @@ data class MediaState(
     }
 
     val progress: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+}
+
+/** A song of the queue of the player. */
+@Immutable
+data class QueueEntry(val id: Long, val title: String, val subtitle: String)
+
+/** A button of the player's own (like, radio…): its action, its name and its icon. */
+@Immutable
+data class PlayerAction(val action: String, val name: String, val icon: ImageBitmap?)
+
+/** What asking for an album to play did. */
+enum class PlayResult {
+    /** It plays, without leaving the home screen. */
+    Playing,
+
+    /** The player was opened with the album (it plays there). */
+    Opened,
+
+    /** The player isn't installed. */
+    NotInstalled,
 }
 
 /**
@@ -162,6 +201,11 @@ class MediaRepository(private val context: Context, private val remembers: Boole
         override fun onMetadataChanged(metadata: MediaMetadataCompat?) = publish()
         override fun onPlaybackStateChanged(state: PlaybackStateCompat?) = publish()
         override fun onShuffleModeChanged(shuffleMode: Int) = publish()
+        override fun onRepeatModeChanged(repeatMode: Int) = publish()
+        override fun onQueueChanged(queue: MutableList<MediaSessionCompat.QueueItem>?) {
+            readQueue(queue)
+            publish()
+        }
         override fun onSessionDestroyed() {
             detach()
             refreshSessions()
@@ -225,6 +269,7 @@ class MediaRepository(private val context: Context, private val remembers: Boole
         compat.registerCallback(callback, handler)
         controller = compat
         lastPackage = chosen.packageName
+        readQueue(runCatching { compat.queue }.getOrNull())
         publish()
     }
 
@@ -232,7 +277,43 @@ class MediaRepository(private val context: Context, private val remembers: Boole
         controller?.unregisterCallback(callback)
         controller = null
         wasPlaying = false
+        queue = emptyList()
     }
+
+    /** The queue of the player, as last told (read when it changes, not on every update). */
+    private var queue: List<QueueEntry> = emptyList()
+
+    private fun readQueue(items: List<MediaSessionCompat.QueueItem>?) {
+        val next = items.orEmpty().take(MAX_QUEUE).map { item ->
+            QueueEntry(
+                item.queueId,
+                item.description.title?.toString().orEmpty(),
+                item.description.subtitle?.toString().orEmpty(),
+            )
+        }
+        if (next != queue) queue = next
+    }
+
+    /** The icons of the players' own buttons, by package and resource. */
+    private val actionIcons = HashMap<String, ImageBitmap?>()
+
+    private fun extrasOf(pkg: String?, playback: PlaybackStateCompat?): List<PlayerAction> {
+        val actions = playback?.customActions.orEmpty()
+        if (actions.isEmpty() || pkg == null) return emptyList()
+        val next = actions.take(4).map { action ->
+            val icon = actionIcons.getOrPut("$pkg/${action.icon}") {
+                runCatching {
+                    val res = context.packageManager.getResourcesForApplication(pkg)
+                    ResourcesCompat.getDrawable(res, action.icon, null)?.toBitmap(72, 72)?.asImageBitmap()
+                }.getOrNull()
+            }
+            PlayerAction(action.action, action.name?.toString().orEmpty(), icon)
+        }
+        // the same buttons again: the same list, so nothing redraws
+        return if (next == lastExtras) lastExtras else next.also { lastExtras = it }
+    }
+
+    private var lastExtras: List<PlayerAction> = emptyList()
 
     private fun publish() {
         val c = controller ?: return
@@ -270,6 +351,7 @@ class MediaRepository(private val context: Context, private val remembers: Boole
             return
         }
         remember(c.packageName, title, artist, bitmap, lastArt)
+        val album = meta?.getString(MediaMetadataCompat.METADATA_KEY_ALBUM).orEmpty()
         _state.value = MediaState(
             hasAccess = true,
             active = title.isNotEmpty() || playing,
@@ -284,8 +366,17 @@ class MediaRepository(private val context: Context, private val remembers: Boole
             packageName = c.packageName ?: lastPackage,
             shuffle = shuffle == PlaybackStateCompat.SHUFFLE_MODE_ALL ||
                 shuffle == PlaybackStateCompat.SHUFFLE_MODE_GROUP,
+            album = album,
+            albumArtist = meta?.getString(MediaMetadataCompat.METADATA_KEY_ALBUM_ARTIST)?.takeIf { it.isNotBlank() } ?: artist,
+            repeat = runCatching { c.repeatMode }.getOrDefault(PlaybackStateCompat.REPEAT_MODE_NONE),
+            queue = queue,
+            queueId = playback?.activeQueueItemId ?: -1L,
+            extras = extrasOf(c.packageName, playback),
         )
     }
+
+    /** The picture of the cover of what plays (for the albums heard). */
+    val coverBitmap: Bitmap? get() = lastBitmap
 
     /** Whether two covers are the same picture (the same pixels). */
     private fun sameArt(a: Bitmap, b: Bitmap): Boolean =
@@ -311,6 +402,169 @@ class MediaRepository(private val context: Context, private val remembers: Boole
     /** Jumps to [ms] into the song, if the player lets it. */
     fun seekTo(ms: Long) {
         controller?.transportControls?.seekTo(ms.coerceAtLeast(0L))
+    }
+
+    /** Repeat: off → all → one song → off. */
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.transportControls.setRepeatMode(
+            when (_state.value.repeat) {
+                PlaybackStateCompat.REPEAT_MODE_NONE -> PlaybackStateCompat.REPEAT_MODE_ALL
+                PlaybackStateCompat.REPEAT_MODE_ONE -> PlaybackStateCompat.REPEAT_MODE_NONE
+                else -> PlaybackStateCompat.REPEAT_MODE_ONE
+            },
+        )
+    }
+
+    /** Jumps [deltaMs] back (negative) or ahead in the song. */
+    fun jump(deltaMs: Long) {
+        val s = _state.value
+        val at = s.positionAt(SystemClock.elapsedRealtime()) + deltaMs
+        seekTo(if (s.duration > 0) at.coerceIn(0L, s.duration) else at.coerceAtLeast(0L))
+    }
+
+    /** Plays the song [id] of the queue. */
+    fun playQueueItem(id: Long) {
+        controller?.transportControls?.skipToQueueItem(id)
+    }
+
+    /** One of the player's own buttons ([MediaState.extras]). */
+    fun sendAction(action: String) {
+        val c = controller ?: return
+        val custom = c.playbackState?.customActions?.firstOrNull { it.action == action }
+        c.transportControls.sendCustomAction(action, custom?.extras ?: Bundle())
+    }
+
+    // ------------------------------------------------------------ albums
+
+    /**
+     * Plays [album]. With the player running (or woken by the play key, when it was the
+     * last one), it is asked through its media session, and the home screen stays. When
+     * it doesn't answer, the player is opened with the album (Spotify: its link, which
+     * starts it).
+     */
+    suspend fun play(album: SavedAlbum): PlayResult {
+        val pkg = album.packageName ?: SPOTIFY
+        if (context.packageManager.getLaunchIntentForPackage(pkg) == null) return PlayResult.NotInstalled
+        var session = if (hasAccess()) sessionOf(pkg) else null
+        if (session == null && hasAccess() && lastPackage == pkg) {
+            // the system gives the play key to the last player: it starts without being opened
+            sendKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+            session = awaitSession(pkg)
+        }
+        if (session != null) {
+            val meta = session.metadata
+            val playingAlbum = meta?.getString(MediaMetadataCompat.METADATA_KEY_ALBUM)
+            if (album.type == SpotifyType.Album && album.title.isNotBlank() && album.title.equals(playingAlbum, ignoreCase = true)) {
+                // it is the album already playing (or paused): it goes on
+                session.transportControls.play()
+                return PlayResult.Playing
+            }
+            val before = fingerprint(session)
+            val controls = session.transportControls
+            if (album.uri != null) {
+                controls.playFromUri(Uri.parse(album.uri), Bundle())
+            } else {
+                controls.playFromSearch(searchQuery(album), searchExtras(album))
+            }
+            if (awaitChange(session, before)) return PlayResult.Playing
+        }
+        return if (openWith(pkg, album)) PlayResult.Opened else PlayResult.NotInstalled
+    }
+
+    /** The media session of [pkg], when it has one. */
+    private fun sessionOf(pkg: String): MediaControllerCompat? {
+        val own = controller?.takeIf { it.packageName == pkg }
+        if (own != null) return own
+        val session = runCatching { sessionManager.getActiveSessions(listener) }.getOrNull()
+            ?.firstOrNull { it.packageName == pkg } ?: return null
+        return runCatching { MediaControllerCompat(context, MediaSessionCompat.Token.fromToken(session.sessionToken)) }.getOrNull()
+    }
+
+    private suspend fun awaitSession(pkg: String, timeoutMs: Long = 4_000L): MediaControllerCompat? {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            sessionOf(pkg)?.let { return it }
+            delay(200)
+        }
+        return null
+    }
+
+    private fun fingerprint(c: MediaControllerCompat): String {
+        val meta = c.metadata
+        val playing = c.playbackState?.state == PlaybackStateCompat.STATE_PLAYING
+        return listOf(
+            meta?.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID),
+            meta?.getString(MediaMetadataCompat.METADATA_KEY_TITLE),
+            meta?.getString(MediaMetadataCompat.METADATA_KEY_ALBUM),
+            playing.toString(),
+        ).joinToString("|")
+    }
+
+    /** Whether the player started something else (or started playing) within [timeoutMs]. */
+    private suspend fun awaitChange(c: MediaControllerCompat, before: String, timeoutMs: Long = 3_500L): Boolean {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            delay(150)
+            val now = runCatching { fingerprint(c) }.getOrNull() ?: return false
+            if (now != before) return true
+        }
+        return false
+    }
+
+    /** Opens [pkg] with [album]: its link (Spotify plays it), or a search for it, or just the app. */
+    private fun openWith(pkg: String, album: SavedAlbum): Boolean {
+        val referrer = Uri.parse("android-app://" + context.packageName)
+        val intents = buildList {
+            val uri = album.uri
+            if (uri != null) {
+                // ":play" makes Spotify start it, not only show it
+                if (album.type == SpotifyType.Album || album.type == SpotifyType.Playlist) {
+                    add(Intent(Intent.ACTION_VIEW, Uri.parse("$uri:play")))
+                }
+                add(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+            } else {
+                add(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtras(searchExtras(album)))
+            }
+            context.packageManager.getLaunchIntentForPackage(pkg)?.let(::add)
+        }
+        return intents.any { intent ->
+            runCatching {
+                context.startActivity(
+                    intent.setPackage(pkg)
+                        .putExtra(Intent.EXTRA_REFERRER, referrer)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.isSuccess
+        }
+    }
+
+    private fun searchQuery(album: SavedAlbum): String = listOf(album.title, album.artist).filter { it.isNotBlank() }.joinToString(" ")
+
+    /** What the player is asked for, in the words of a voice search ("play the album X of Y"). */
+    private fun searchExtras(album: SavedAlbum): Bundle = Bundle().apply {
+        putString(SearchManager.QUERY, searchQuery(album))
+        when (album.type) {
+            SpotifyType.Album -> {
+                putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE)
+                putString(MediaStore.EXTRA_MEDIA_ALBUM, album.title)
+                if (album.artist.isNotBlank()) putString(MediaStore.EXTRA_MEDIA_ARTIST, album.artist)
+            }
+            SpotifyType.Playlist -> {
+                putString(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/playlist")
+                putString("android.intent.extra.playlist", album.title)
+            }
+            SpotifyType.Artist -> {
+                putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE)
+                putString(MediaStore.EXTRA_MEDIA_ARTIST, album.title)
+            }
+            SpotifyType.Track -> {
+                putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
+                putString(MediaStore.EXTRA_MEDIA_TITLE, album.title)
+                if (album.artist.isNotBlank()) putString(MediaStore.EXTRA_MEDIA_ARTIST, album.artist)
+            }
+            else -> Unit
+        }
     }
 
     fun toggleShuffle() {
@@ -350,6 +604,11 @@ class MediaRepository(private val context: Context, private val remembers: Boole
         runCatching {
             context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
+    }
+
+    private companion object {
+        /** The most songs of the queue kept (a long playlist can have thousands). */
+        const val MAX_QUEUE = 100
     }
 
     private fun sendKey(code: Int) {

@@ -36,6 +36,11 @@ import io.github.akiraaa47sketch.launcher.data.PullDown
 import io.github.akiraaa47sketch.launcher.data.ScreenEffect
 import io.github.akiraaa47sketch.launcher.data.OpenEffect
 import io.github.akiraaa47sketch.launcher.data.ClockStyle
+import io.github.akiraaa47sketch.launcher.data.AddResult
+import io.github.akiraaa47sketch.launcher.data.PlayResult
+import io.github.akiraaa47sketch.launcher.data.SPOTIFY
+import io.github.akiraaa47sketch.launcher.data.WidgetLook
+import io.github.akiraaa47sketch.launcher.ui.home.WidgetPreview
 import io.github.akiraaa47sketch.launcher.R
 import io.github.akiraaa47sketch.launcher.island.HeadsUp
 import io.github.akiraaa47sketch.launcher.island.Notice
@@ -245,6 +250,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val iconVersion by vm.apps.iconVersion.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
+    val albums by vm.albums.entries.collectAsStateWithLifecycle()
     val battery by rememberBatteryInfo()
     val now by rememberNow()
     val is24h = remember(now) { DateFormat.is24HourFormat(context) }
@@ -287,6 +293,10 @@ fun LauncherRoot(vm: LauncherViewModel) {
     var noteFor by remember { mutableStateOf<Long?>(null) }
     // the digital clock whose look is being changed
     var clockFor by remember { mutableStateOf<Long?>(null) }
+    // the widget whose look is being changed (any but the digital clock)
+    var lookFor by remember { mutableStateOf<Long?>(null) }
+    // a link of an album is being looked up
+    var addingAlbum by remember { mutableStateOf(false) }
     var pickTarget by remember { mutableStateOf(PickTarget(0, null)) }
     var providers by remember { mutableStateOf<List<WidgetProvider>?>(null) }
     var useLocation by remember { mutableStateOf(vm.weather.useLocation) }
@@ -920,6 +930,25 @@ fun LauncherRoot(vm: LauncherViewModel) {
             override fun mediaShuffle() = vm.media.toggleShuffle()
             override fun mediaOutput() = vm.media.openOutputSwitcher()
             override fun mediaSeek(ms: Long) = vm.media.seekTo(ms)
+            override fun mediaJump(deltaMs: Long) = vm.media.jump(deltaMs)
+            override fun mediaRepeat() = vm.media.cycleRepeat()
+            override fun mediaQueueItem(id: Long) = vm.media.playQueueItem(id)
+            override fun mediaAction(action: String) = vm.media.sendAction(action)
+
+            override fun playAlbum(key: String) {
+                scope.launch {
+                    when (vm.playAlbum(key)) {
+                        PlayResult.Opened -> toast("Abrindo no app de música…")
+                        PlayResult.NotInstalled -> toast("O app desse álbum não está instalado")
+                        else -> {}
+                    }
+                }
+            }
+
+            override fun manageAlbums() {
+                sheet = Sheet.Albums
+            }
+
             override fun enableLyrics() = vm.enableLyrics()
             override fun retryLyrics() = vm.retryLyrics()
             override fun widgetState(item: Long, state: String) = vm.setStyle(item, state)
@@ -979,6 +1008,11 @@ fun LauncherRoot(vm: LauncherViewModel) {
             override fun editClock(item: Long) {
                 clockFor = item
                 sheet = Sheet.Clock
+            }
+
+            override fun editLook(item: Long) {
+                lookFor = item
+                sheet = Sheet.Look
             }
 
             override fun widgetLongPress(block: Long, item: Long?) {
@@ -1201,6 +1235,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
             override fun editNote(item: Long) = actions.editNote(item)
             override fun editClock(item: Long) = actions.editClock(item)
+            override fun editLook(item: Long) = actions.editLook(item)
             override fun toggleGlass(item: Long) = vm.toggleGlass(item)
 
             override fun addWidget(page: Int, after: Long?) {
@@ -1346,6 +1381,7 @@ fun LauncherRoot(vm: LauncherViewModel) {
         mediaSourceLabel = mediaSourceLabel,
         lyrics = lyrics,
         live = settings.liveWidgets,
+        albums = albums,
     )
     // the sheet shown last (its look is kept while it slides away)
     val lastSheet = remember { arrayOfNulls<Sheet>(1) }
@@ -1769,6 +1805,77 @@ fun LauncherRoot(vm: LauncherViewModel) {
                                 ClockStyleContent(style, now, is24h) { style = it }
                             }
                         }
+
+                        Sheet.Look -> {
+                            val id = lookFor
+                            val item = id?.let(home.layout::item) as? WidgetItem.BuiltIn
+                            if (item != null) {
+                                key(id) {
+                                    // shown at once in the sheet; kept a moment later, once the finger rests
+                                    var look by remember { mutableStateOf(WidgetLook.fromJson(item.look)) }
+                                    LaunchedEffect(look) {
+                                        delay(220)
+                                        vm.setLook(id, look.toJson())
+                                    }
+                                    WidgetLookContent(
+                                        kind = item.kind,
+                                        look = look,
+                                        homeGlass = settings.homeGlass,
+                                        preview = { modifier -> WidgetPreview(item, look, data, modifier) },
+                                    ) { look = it }
+                                }
+                            }
+                        }
+
+                        Sheet.Albums -> AlbumsContent(
+                            albums = albums,
+                            media = media,
+                            adding = addingAlbum,
+                            actions = object : AlbumsSheetActions {
+                                fun addText(text: String) {
+                                    addingAlbum = true
+                                    scope.launch {
+                                        val result = vm.addAlbumLink(text)
+                                        addingAlbum = false
+                                        when (result) {
+                                            is AddResult.Added -> toast("${result.album.title}: no widget")
+                                            is AddResult.Known -> toast("${result.album.title} já está no widget")
+                                            AddResult.NotALink -> toast("Isso não é um link do Spotify")
+                                        }
+                                        focusManager.clearFocus()
+                                    }
+                                }
+
+                                override fun paste() {
+                                    val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                                    val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                                    if (text.isNullOrBlank()) toast("Nada copiado: copie o link no Spotify") else addText(text)
+                                }
+
+                                override fun add(text: String) = addText(text)
+
+                                override fun keepPlaying() {
+                                    val pkg = media.packageName ?: return
+                                    vm.albums.heard(pkg, media.album, media.albumArtist, vm.media.coverBitmap, pin = true)
+                                    toast("${media.album}: no widget")
+                                }
+
+                                override fun play(key: String) = actions.playAlbum(key)
+                                override fun pin(key: String) = vm.albums.pin(key)
+                                override fun remove(key: String) = vm.albums.remove(key)
+                                override fun toFront(key: String) = vm.albums.move(key, -1)
+
+                                override fun openSpotify() {
+                                    val intent = context.packageManager.getLaunchIntentForPackage(SPOTIFY)
+                                    if (intent == null) {
+                                        toast("O Spotify não está instalado")
+                                    } else {
+                                        sheet = null
+                                        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                    }
+                                }
+                            },
+                        )
 
                         Sheet.Note -> {
                             val id = noteFor

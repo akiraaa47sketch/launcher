@@ -32,6 +32,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
 import io.github.akiraaa47sketch.launcher.data.Weather
+import io.github.akiraaa47sketch.launcher.data.WidgetKind
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
@@ -79,7 +89,24 @@ fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modif
     val minutes = cal.get(Calendar.MINUTE)
     val minuteAngle = rememberTickingAngle(minutes * 6f)
     val hourAngle = rememberTickingAngle((cal.get(Calendar.HOUR) + minutes / 60f) * 30f)
-    GlassBox(
+    val seconds = shows(WidgetKind.AnalogClock, "seconds")
+    val numbers = shows(WidgetKind.AnalogClock, "numbers")
+    val ticks = shows(WidgetKind.AnalogClock, "ticks")
+    // the seconds go on from the time given, a tick each second
+    var elapsed by remember { mutableLongStateOf(0L) }
+    if (seconds) {
+        val start = remember(now) { SystemClock.elapsedRealtime() }
+        LaunchedEffect(now) {
+            while (true) {
+                elapsed = SystemClock.elapsedRealtime() - start
+                delay(1000 - (now + elapsed) % 1000)
+            }
+        }
+    }
+    val secondAngle = rememberTickingAngle((((now + elapsed) / 1000) % 60) * 6f)
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val numberStyle = wNumber(wText(13.sp, theme.textPrimary, FontWeight.Medium))
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
@@ -91,8 +118,11 @@ fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modif
                 val r = size.minDimension / 2f
                 val c = center
                 for (i in 0 until 60) {
+                    if (!ticks) break
                     val major = i % 5 == 0
                     if (!major && r < 60.dp.toPx()) continue
+                    // where a number is, no mark
+                    if (numbers && i % 15 == 0) continue
                     rotate(i * 6f, c) {
                         val len = if (major) r * 0.13f else r * 0.05f
                         drawLine(
@@ -100,6 +130,18 @@ fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modif
                             Offset(c.x, c.y - r + r * 0.04f), Offset(c.x, c.y - r + r * 0.04f + len),
                             strokeWidth = if (major) r * 0.035f else r * 0.018f, cap = StrokeCap.Round,
                         )
+                    }
+                }
+                if (numbers) {
+                    val size = r * 0.24f
+                    listOf(0 to "12", 15 to "3", 30 to "6", 45 to "9").forEach { (minute, text) ->
+                        val layout = measurer.measure(text, numberStyle.copy(fontSize = (size / density / fontScale).sp))
+                        val a = Math.toRadians(minute * 6.0 - 90.0)
+                        val at = Offset(
+                            c.x + (r * 0.76f * kotlin.math.cos(a)).toFloat() - layout.size.width / 2f,
+                            c.y + (r * 0.76f * kotlin.math.sin(a)).toFloat() - layout.size.height / 2f,
+                        )
+                        drawText(layout, topLeft = at)
                     }
                 }
                 rotate(hourAngle.value, c) {
@@ -114,16 +156,26 @@ fun AnalogClockWidget(now: Long, onClick: () -> Unit, modifier: Modifier = Modif
                         strokeWidth = r * 0.045f, cap = StrokeCap.Round,
                     )
                 }
+                if (seconds) {
+                    rotate(secondAngle.value, c) {
+                        drawLine(
+                            theme.violetLight, Offset(c.x, c.y + r * 0.16f), Offset(c.x, c.y - r * 0.84f),
+                            strokeWidth = r * 0.02f, cap = StrokeCap.Round,
+                        )
+                    }
+                }
                 drawCircle(theme.violetLight, r * 0.07f, c)
                 drawCircle(theme.playIcon, r * 0.03f, c)
             }
-            BasicText(
-                date,
-                style = textStyle(m.s(11.5f).textSize(), theme.textSecondary, FontWeight.Medium),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(top = dial * 0.42f),
-            )
+            if (shows(WidgetKind.AnalogClock, "date")) {
+                BasicText(
+                    date,
+                    style = wText(m.s(11.5f).textSize(), theme.textSecondary, FontWeight.Medium),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(top = dial * (if (numbers) 0.3f else 0.42f)),
+                )
+            }
         }
     }
 }
@@ -157,24 +209,26 @@ fun AgendaWidget(
 ) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
-    GlassBox(
+    val k = LocalWidgetLook.current.textScale
+    val dots = shows(WidgetKind.Agenda, "dots")
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = m.s(20f), vertical = m.s(16f))) {
-            val lineHeight = m.s(22f)
-            val header = m.s(30f)
+            val lineHeight = m.s(22f) * k
+            val header = if (shows(WidgetKind.Agenda, "header")) m.s(30f) else 0.dp
             val lines = floor(((maxHeight - header) / lineHeight)).toInt().coerceAtLeast(0)
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().height(header), verticalAlignment = Alignment.Top) {
+                if (header > 0.dp) Row(Modifier.fillMaxWidth().height(header), verticalAlignment = Alignment.Top) {
                     Glyph(Modifier.size(m.s(18f))) { calendar(theme.icon) }
                     Spacer(Modifier.width(m.s(8f)))
-                    BasicText("Agenda", style = textStyle(m.s(14f).textSize(), theme.textPrimary, FontWeight.Medium))
+                    BasicText("Agenda", style = wText(m.s(14f).textSize(), theme.textPrimary, FontWeight.Medium))
                     Spacer(Modifier.weight(1f))
                     BasicText(
                         SimpleDateFormat("d 'de' MMM", PtBr).format(Date(now)).replace(".", ""),
-                        style = textStyle(m.s(12f).textSize(), theme.textMuted),
+                        style = wText(m.s(12f).textSize(), theme.textMuted),
                     )
                 }
                 val message = when {
@@ -184,27 +238,29 @@ fun AgendaWidget(
                     else -> null
                 }
                 if (message != null) {
-                    BasicText(message, style = textStyle(m.s(12.5f).textSize(), theme.textSecondary))
+                    BasicText(message, style = wText((m.s(12.5f) * k).textSize(), theme.textSecondary))
                 } else {
                     events.orEmpty().take(lines).forEach { event ->
                         Row(Modifier.fillMaxWidth().height(lineHeight), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier
-                                    .size(m.s(6f))
-                                    .padding(0.dp),
-                            ) {
-                                Canvas(Modifier.fillMaxSize()) { drawCircle(theme.violetLight) }
+                            if (dots) {
+                                Box(
+                                    Modifier
+                                        .size(m.s(6f))
+                                        .padding(0.dp),
+                                ) {
+                                    Canvas(Modifier.fillMaxSize()) { drawCircle(theme.violetLight) }
+                                }
+                                Spacer(Modifier.width(m.s(9f)))
                             }
-                            Spacer(Modifier.width(m.s(9f)))
                             BasicText(
                                 dayLabel(event, now),
-                                style = textStyle(m.s(12f).textSize(), theme.textSecondary),
+                                style = wText((m.s(12f) * k).textSize(), theme.textSecondary),
                                 maxLines = 1,
                             )
                             Spacer(Modifier.width(m.s(10f)))
                             BasicText(
                                 event.title,
-                                style = textStyle(m.s(12.5f).textSize(), theme.textPrimary),
+                                style = wText((m.s(12.5f) * k).textSize(), theme.textPrimary),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -223,7 +279,7 @@ fun AgendaWidget(
 fun ForecastWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
@@ -233,13 +289,16 @@ fun ForecastWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = 
             if (days.isEmpty()) {
                 BasicText(
                     if (weather == null) "Atualizando…" else "Previsão indisponível",
-                    style = textStyle(m.s(12.5f).textSize(), theme.textSecondary),
+                    style = wText(m.s(12.5f).textSize(), theme.textSecondary),
                     modifier = Modifier.align(Alignment.Center),
                 )
                 return@BoxWithConstraints
             }
             val count = (maxWidth / m.s(62f)).toInt().coerceIn(1, days.size)
             val art = min(m.s(46f).value, (maxHeight - m.s(56f)).value.coerceAtLeast(m.s(20f).value)).dp
+            val showArt = shows(WidgetKind.Forecast, "art")
+            val showMin = shows(WidgetKind.Forecast, "min")
+            val numbers = wNumber(wText(m.s(if (showArt) 12f else 16f).textSize(), theme.textPrimary, if (showArt) FontWeight.Normal else FontWeight.Medium))
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 days.take(count).forEachIndexed { i, day ->
                     Column(
@@ -253,12 +312,12 @@ fun ForecastWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = 
                         }.getOrDefault(day.date)
                         BasicText(
                             name,
-                            style = textStyle(m.s(12f).textSize(), if (i == 0) theme.textPrimary else theme.textSecondary, FontWeight.Medium),
+                            style = wText(m.s(12f).textSize(), if (i == 0) theme.textPrimary else theme.textSecondary, FontWeight.Medium),
                         )
-                        WeatherArt(kind = day.kind, isDay = true, modifier = Modifier.size(art, art * 0.77f))
+                        if (showArt) WeatherArt(kind = day.kind, isDay = true, modifier = Modifier.size(art, art * 0.77f))
                         BasicText(
-                            "${day.max}° ${day.min}°",
-                            style = textStyle(m.s(12f).textSize(), theme.textPrimary).copy(textAlign = TextAlign.Center),
+                            if (showMin) "${day.max}° ${day.min}°" else "${day.max}°",
+                            style = numbers.copy(textAlign = TextAlign.Center),
                         )
                     }
                 }
@@ -273,20 +332,28 @@ fun ForecastWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = 
 fun NoteWidget(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(26f)),
         style = GlassStyle.Card,
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = m.s(18f), vertical = m.s(16f))) {
-            Glyph(Modifier.size(m.s(18f))) { pencil(theme.icon) }
-            Spacer(Modifier.height(m.s(8f)))
+        val center = shows(WidgetKind.Note, "center")
+        val k = LocalWidgetLook.current.textScale
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = m.s(18f), vertical = m.s(16f)),
+            horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = if (center) Arrangement.Center else Arrangement.Top,
+        ) {
+            if (shows(WidgetKind.Note, "icon")) {
+                Glyph(Modifier.size(m.s(18f))) { pencil(theme.icon) }
+                Spacer(Modifier.height(m.s(8f)))
+            }
             BasicText(
                 text.ifBlank { "Toque para escrever uma nota" },
-                style = textStyle(
-                    m.s(13.5f).textSize(),
+                style = wText(
+                    (m.s(13.5f) * k).textSize(),
                     if (text.isBlank()) theme.textMuted else theme.textPrimary,
-                ),
+                ).copy(textAlign = if (center) TextAlign.Center else TextAlign.Start),
                 overflow = TextOverflow.Ellipsis,
             )
         }

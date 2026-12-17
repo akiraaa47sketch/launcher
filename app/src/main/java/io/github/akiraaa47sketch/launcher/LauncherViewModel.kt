@@ -10,6 +10,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.akiraaa47sketch.launcher.data.QuickSettings
 import io.github.akiraaa47sketch.launcher.data.AgendaEvent
+import io.github.akiraaa47sketch.launcher.data.AddResult
+import io.github.akiraaa47sketch.launcher.data.AlbumLibrary
+import io.github.akiraaa47sketch.launcher.data.PlayResult
+import androidx.compose.ui.graphics.asAndroidBitmap
 import io.github.akiraaa47sketch.launcher.data.AppCategory
 import io.github.akiraaa47sketch.launcher.data.AppDrop
 import io.github.akiraaa47sketch.launcher.data.AppGrid
@@ -74,6 +78,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val media = MediaRepository(application)
     val lyrics = LyricsRepository(application)
     val widgets = WidgetHostManager(application)
+
+    /** The albums of the albums widget (also added from the share sheet, see [ShareActivity]). */
+    val albums = AlbumLibrary.get(application)
     private val calendarRepository = CalendarRepository(application)
     private val usage = AppUsage(application)
 
@@ -157,6 +164,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     // a song skipped right away isn't looked up
                     if (query != null && online && shown) delay(350)
                     lyrics.load(query, online, shown)
+                }
+        }
+        // the albums heard are kept for the albums widget (only while one is on the home screen)
+        viewModelScope.launch {
+            combine(
+                media.state.map { s ->
+                    if (s.active && s.isPlaying && s.album.isNotBlank()) Triple(s.packageName, s.album, s.albumArtist) else null
+                }.distinctUntilChanged(),
+                layoutStore.layout.map { it?.hasWidget(WidgetKind.Albums) == true }.distinctUntilChanged(),
+            ) { heard, shown -> heard.takeIf { shown } }
+                .collectLatest { heard ->
+                    if (heard == null) return@collectLatest
+                    // the cover comes a moment after the name with some players
+                    delay(1_500)
+                    val art = media.coverBitmap ?: runCatching { media.state.value.art?.asAndroidBitmap() }.getOrNull()
+                    albums.heard(heard.first, heard.second, heard.third, art)
                 }
         }
         viewModelScope.launch {
@@ -372,6 +395,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setNote(item: Long, text: String) = edit { it.withNote(item, text) }
     fun setStyle(item: Long, style: String) = edit { it.withStyle(item, style) }
+    fun setLook(item: Long, look: String) = edit { it.withLook(item, look) }
+
+    /** Plays an album of the albums widget. */
+    suspend fun playAlbum(key: String): PlayResult? {
+        val album = albums.albums.value.firstOrNull { it.key == key } ?: return null
+        return media.play(album)
+    }
+
+    suspend fun addAlbumLink(text: String): AddResult = albums.addLink(text)
 
     fun enableLyrics() = updateSettings { it.copy(lyricsOnline = true) }
 

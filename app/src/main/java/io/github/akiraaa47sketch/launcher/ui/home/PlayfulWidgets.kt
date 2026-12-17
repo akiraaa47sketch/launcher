@@ -57,12 +57,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.akiraaa47sketch.launcher.data.TimerWidgetState
 import io.github.akiraaa47sketch.launcher.data.WaterState
-import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
-import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
+import io.github.akiraaa47sketch.launcher.data.WidgetKind
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -148,6 +147,10 @@ fun TimerWidget(
     LaunchedEffect(chosen) { ring.animateTo(chosen, spring(0.72f, 380f)) }
     val pop = remember { Animatable(1f) }
     val time = rememberLiveSeconds(live && (done || running))
+    val orange = tinted(TimerOrange)
+    val yellow = tinted(TimerYellow)
+    val marks = shows(WidgetKind.Timer, "marks")
+    val caption = shows(WidgetKind.Timer, "caption")
     fun shown(): Float {
         if (!running) return ring.value
         time.value
@@ -166,7 +169,7 @@ fun TimerWidget(
         }
     }
 
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true) {
             when {
                 running -> onShowTimers()
@@ -178,9 +181,9 @@ fun TimerWidget(
         style = GlassStyle.Card,
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val caption = m.s(26f)
-            val dial = minOf(maxWidth, maxHeight - caption) * 0.84f
-            val top = (maxHeight - caption - dial) / 2 + m.s(4f)
+            val captionRoom = if (caption) m.s(26f) else 0.dp
+            val dial = minOf(maxWidth, maxHeight - captionRoom) * (if (caption) 0.84f else 0.86f)
+            val top = (maxHeight - captionRoom - dial) / 2 + (if (caption) m.s(4f) else 0.dp)
             Canvas(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -247,7 +250,7 @@ fun TimerWidget(
                 val c = center
                 drawCircle(Color.White.copy(alpha = 0.13f), radius, c, style = Stroke(w))
                 // a mark every five minutes
-                for (i in 0 until 12) {
+                if (marks) for (i in 0 until 12) {
                     rotate(i * 30f, c) {
                         drawLine(
                             Color.White.copy(alpha = if (i % 3 == 0) 0.4f else 0.2f),
@@ -262,7 +265,7 @@ fun TimerWidget(
                 if (f > 0.001f) {
                     rotate(-90f, c) {
                         drawArc(
-                            Brush.sweepGradient(listOf(TimerYellow, TimerOrange, TimerOrange, TimerYellow), c),
+                            Brush.sweepGradient(listOf(yellow, orange, orange, yellow), c),
                             0f, 360f * f, false,
                             Offset(c.x - radius, c.y - radius), Size(radius * 2, radius * 2),
                             alpha = glow,
@@ -289,28 +292,28 @@ fun TimerWidget(
             ) {
                 when {
                     running -> {
-                        BasicText(countdown(state.endsAt - now), style = textStyle(m.s(24f).textSize(), theme.textPrimary, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum"))
-                        BasicText("restam", style = textStyle(m.s(10.5f).textSize(), theme.textSecondary))
+                        BasicText(countdown(state.endsAt - now), style = wNumber(wText(m.s(24f).textSize(), theme.textPrimary, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum")))
+                        BasicText("restam", style = wText(m.s(10.5f).textSize(), theme.textSecondary))
                     }
                     done -> {
-                        BasicText("0:00", style = textStyle(m.s(24f).textSize(), TimerOrange, FontWeight.SemiBold))
-                        BasicText("pronto", style = textStyle(m.s(10.5f).textSize(), theme.textSecondary))
+                        BasicText("0:00", style = wText(m.s(24f).textSize(), orange, FontWeight.SemiBold))
+                        BasicText("pronto", style = wText(m.s(10.5f).textSize(), theme.textSecondary))
                     }
                     else -> {
                         Box(Modifier.size(dial * 0.5f, m.s(36f))) {
                             RollingText(
                                 "$minutes",
-                                textStyle(m.s(32f).textSize(), theme.textPrimary, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum"),
+                                wNumber(wText(m.s(32f).textSize(), theme.textPrimary, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum")),
                                 Modifier.align(Alignment.Center),
                                 down = turning != null && minutes < state.minutes,
                                 centered = true,
                             )
                         }
-                        BasicText("min", style = textStyle(m.s(10.5f).textSize(), theme.textSecondary))
+                        BasicText("min", style = wText(m.s(10.5f).textSize(), theme.textSecondary))
                     }
                 }
             }
-            Crossfade(
+            if (caption) Crossfade(
                 when {
                     running -> "Toque para ver no Relógio"
                     done -> "Toque para fechar"
@@ -323,7 +326,7 @@ fun TimerWidget(
             ) { text ->
                 BasicText(
                     text,
-                    style = textStyle(m.s(10f).textSize(), theme.textSecondary).copy(textAlign = TextAlign.Center),
+                    style = wText(m.s(10f).textSize(), theme.textSecondary).copy(textAlign = TextAlign.Center),
                     maxLines = 1,
                 )
             }
@@ -359,6 +362,8 @@ fun WaterWidget(
     var pours by remember { mutableIntStateOf(0) }
     val time = rememberLiveSeconds(live)
     val reached = count >= state.goal
+    val light = tinted(WaterLight)
+    val deep = tinted(WaterDeep)
 
     fun pour(delta: Int) {
         val next = state.added(now, delta)
@@ -374,7 +379,7 @@ fun WaterWidget(
         }
     }
 
-    GlassBox(
+    WidgetCard(
         modifier = modifier
             .semantics { contentDescription = "Água: $count de ${state.goal} copos" }
             .pressable(pressedScale = 0.96f, bounce = true) { pour(1) },
@@ -390,13 +395,13 @@ fun WaterWidget(
                 .offset(x = glassStart, y = glassTop)
                 .size(glassW, glassH),
         ) {
-            waterGlass(level.value, splash.value, time.value, pours, reached)
+            waterGlass(level.value, splash.value, time.value, pours, reached, light, deep)
         }
         val textStart = glassStart + glassW + m.x(12f)
-        TextAt("Água", textStyle(m.s(11.5f).textSize(), theme.textSecondary, FontWeight.Medium), textStart, m.y(38f))
+        TextAt("Água", wText(m.s(11.5f).textSize(), theme.textSecondary, FontWeight.Medium), textStart, m.y(38f))
         RollingTextAt(
             "$count",
-            textStyle(m.s(40f).textSize(), theme.textPrimary, FontWeight.SemiBold),
+            wNumber(wText(m.s(40f).textSize(), theme.textPrimary, FontWeight.SemiBold)),
             textStart, m.y(84f),
             down = rememberFalling(count),
         )
@@ -411,18 +416,18 @@ fun WaterWidget(
             Crossfade(reached, label = "goal") { hit ->
                 BasicText(
                     if (hit) "meta batida!" else "de ${state.goal} copos",
-                    style = textStyle(m.s(11f).textSize(), if (hit) WaterLight else theme.textSecondary, FontWeight.Medium),
+                    style = wText(m.s(11f).textSize(), if (hit) light else theme.textSecondary, FontWeight.Medium),
                     maxLines = 1,
                 )
             }
         }
-        TextAt(
+        if (shows(WidgetKind.Water, "ml")) TextAt(
             "${count * WaterState.GLASS_ML} ml",
-            textStyle(m.s(10.5f).textSize(), theme.textSecondary.copy(alpha = 0.8f)),
+            wText(m.s(10.5f).textSize(), theme.textSecondary.copy(alpha = 0.8f)),
             textStart, m.y(130f),
         )
         // one glass less
-        Box(
+        if (shows(WidgetKind.Water, "minus")) Box(
             Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = m.s(12f), end = m.s(12f))
@@ -443,7 +448,15 @@ fun WaterWidget(
 }
 
 /** The glass, the water at [level] (0..1) waving, splashing after a pour, with bubbles rising. */
-private fun DrawScope.waterGlass(level: Float, splash: Float, t: Float, pours: Int, reached: Boolean) {
+private fun DrawScope.waterGlass(
+    level: Float,
+    splash: Float,
+    t: Float,
+    pours: Int,
+    reached: Boolean,
+    light: Color = WaterLight,
+    deep: Color = WaterDeep,
+) {
     val w = size.width
     val h = size.height
     val inset = w * 0.12f
@@ -474,10 +487,10 @@ private fun DrawScope.waterGlass(level: Float, splash: Float, t: Float, pours: I
                 lineTo(w, h)
                 close()
             }
-            drawPath(wave(1.7f, 2.1f, 1.1f), WaterLight.copy(alpha = 0.35f))
+            drawPath(wave(1.7f, 2.1f, 1.1f), light.copy(alpha = 0.35f))
             drawPath(
                 wave(0f, 2.8f, 0.9f),
-                Brush.verticalGradient(listOf(WaterLight.copy(alpha = 0.95f), WaterDeep), startY = surface - amp, endY = h),
+                Brush.verticalGradient(listOf(light.copy(alpha = 0.95f), deep), startY = surface - amp, endY = h),
             )
             // bubbles of the last pour, rising to the top
             if (splash > 0.02f) {

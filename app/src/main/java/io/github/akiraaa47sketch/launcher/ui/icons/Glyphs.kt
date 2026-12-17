@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
@@ -862,5 +863,81 @@ object Glyphs {
         drawRoundRect(color, Offset(13f * u, 4f * u), Size(7f * u, 7f * u), r, style = stroke)
         drawRoundRect(color, Offset(4f * u, 13f * u), Size(7f * u, 7f * u), r, style = stroke)
         drawRoundRect(color, Offset(13.5f * u, 13.5f * u), Size(7f * u, 7f * u), r)
+    }
+
+    /** Repeat: two arrows going round; [one] adds a small 1 (repeat the song). */
+    fun DrawScope.repeatMode(color: Color, one: Boolean = false) = grid24 { u ->
+        val stroke = Stroke(1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val top = Path().apply {
+            moveTo(4f * u, 11.5f * u)
+            lineTo(4f * u, 10f * u)
+            cubicTo(4f * u, 8f * u, 5.5f * u, 6.5f * u, 7.5f * u, 6.5f * u)
+            lineTo(19.5f * u, 6.5f * u)
+        }
+        val bottom = Path().apply {
+            moveTo(20f * u, 12.5f * u)
+            lineTo(20f * u, 14f * u)
+            cubicTo(20f * u, 16f * u, 18.5f * u, 17.5f * u, 16.5f * u, 17.5f * u)
+            lineTo(4.5f * u, 17.5f * u)
+        }
+        drawPath(top, color, style = stroke)
+        drawPath(bottom, color, style = stroke)
+        val h1 = Path().apply { moveTo(16.5f * u, 3.5f * u); lineTo(19.6f * u, 6.5f * u); lineTo(16.5f * u, 9.5f * u) }
+        val h2 = Path().apply { moveTo(7.5f * u, 14.5f * u); lineTo(4.4f * u, 17.5f * u); lineTo(7.5f * u, 20.5f * u) }
+        drawPath(h1, color, style = stroke)
+        drawPath(h2, color, style = stroke)
+        if (one) {
+            drawLine(color, Offset(12.4f * u, 9.6f * u), Offset(12.4f * u, 14.6f * u), 1.7f * u, StrokeCap.Round)
+            drawLine(color, Offset(12.4f * u, 9.6f * u), Offset(10.9f * u, 10.9f * u), 1.5f * u, StrokeCap.Round)
+        }
+    }
+
+    /** An arrow going round back (or [ahead]) with the seconds it jumps written in it. */
+    fun DrawScope.jump(color: Color, ahead: Boolean) = grid24 { u ->
+        val stroke = Stroke(1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val mirror = if (ahead) -1f else 1f
+        scale(mirror, 1f, pivot = Offset(12f * u, 12f * u)) {
+            drawArc(color, -60f, 300f, false, Offset(3.5f * u, 3.8f * u), Size(17f * u, 17f * u), style = stroke)
+            val head = Path().apply { moveTo(12.6f * u, 1.6f * u); lineTo(9.4f * u, 4.3f * u); lineTo(12.6f * u, 7f * u) }
+            drawPath(head, color, style = stroke)
+        }
+        // "15": a one and a five, small, in the middle
+        val sw = 1.5f * u
+        drawLine(color, Offset(9.6f * u, 9.6f * u), Offset(9.6f * u, 15.6f * u), sw, StrokeCap.Round)
+        val five = Path().apply {
+            moveTo(15.2f * u, 9.6f * u)
+            lineTo(12.3f * u, 9.6f * u)
+            lineTo(12f * u, 12.2f * u)
+            cubicTo(12.8f * u, 11.7f * u, 15.4f * u, 11.6f * u, 15.4f * u, 13.6f * u)
+            cubicTo(15.4f * u, 15.8f * u, 12.6f * u, 16.1f * u, 11.9f * u, 14.9f * u)
+        }
+        drawPath(five, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+
+    /** What plays next: lines of a list with a note. */
+    fun DrawScope.queue(color: Color) = grid24 { u ->
+        val sw = 2f * u
+        drawLine(color, Offset(4f * u, 6f * u), Offset(16f * u, 6f * u), sw, StrokeCap.Round)
+        drawLine(color, Offset(4f * u, 11f * u), Offset(16f * u, 11f * u), sw, StrokeCap.Round)
+        drawLine(color, Offset(4f * u, 16f * u), Offset(10f * u, 16f * u), sw, StrokeCap.Round)
+        drawCircle(color, 2.4f * u, Offset(16f * u, 18f * u))
+        drawLine(color, Offset(18.2f * u, 18f * u), Offset(18.2f * u, 10.5f * u), 1.8f * u, StrokeCap.Round)
+        drawLine(color, Offset(18.2f * u, 10.5f * u), Offset(20.8f * u, 11.6f * u), 1.8f * u, StrokeCap.Round)
+    }
+
+    /** A link: two rings of a chain. */
+    fun DrawScope.link(color: Color) = grid24 { u ->
+        val stroke = Stroke(2f * u, cap = StrokeCap.Round)
+        rotate(-45f, Offset(12f * u, 12f * u)) {
+            drawRoundRect(color, Offset(2.5f * u, 8.5f * u), Size(10.5f * u, 7f * u), CornerRadius(3.5f * u), style = stroke)
+            drawRoundRect(color, Offset(11f * u, 8.5f * u), Size(10.5f * u, 7f * u), CornerRadius(3.5f * u), style = stroke)
+        }
+    }
+
+    /** An album: a record with its label. */
+    fun DrawScope.disc(color: Color) = grid24 { u ->
+        drawCircle(color, 9.2f * u, Offset(12f * u, 12f * u), style = Stroke(1.9f * u))
+        drawCircle(color, 3.2f * u, Offset(12f * u, 12f * u))
+        drawArc(color, 200f, 60f, false, Offset(6.2f * u, 6.2f * u), Size(11.6f * u, 11.6f * u), style = Stroke(1.3f * u, cap = StrokeCap.Round))
     }
 }

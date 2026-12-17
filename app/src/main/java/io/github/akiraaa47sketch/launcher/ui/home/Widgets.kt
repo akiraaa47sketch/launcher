@@ -93,6 +93,7 @@ import io.github.akiraaa47sketch.launcher.data.CalendarState
 import io.github.akiraaa47sketch.launcher.data.MediaState
 import io.github.akiraaa47sketch.launcher.data.Weather
 import io.github.akiraaa47sketch.launcher.data.WeatherKind
+import io.github.akiraaa47sketch.launcher.data.WidgetKind
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassBox
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassShape
 import io.github.akiraaa47sketch.launcher.ui.glass.GlassStyle
@@ -209,23 +210,37 @@ fun ClockWidget(
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     val texts = remember(now / 60_000L, is24h) { clockTexts(now, is24h) }
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClock),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
-        Crossfade(texts.weekday, Modifier.matchParentSize(), label = "weekday") { weekday ->
-            Box(Modifier.fillMaxSize()) {
-                TextAt(weekday, textStyle(m.s(15.6f).textSize(), theme.textSecondary), m.s(29.3f), m.y(46.8f))
+        if (shows(WidgetKind.Clock, "weekday")) {
+            Crossfade(texts.weekday, Modifier.matchParentSize(), label = "weekday") { weekday ->
+                Box(Modifier.fillMaxSize()) {
+                    TextAt(weekday, wText(m.s(15.6f).textSize(), theme.textSecondary), m.s(29.3f), m.y(46.8f))
+                }
             }
         }
         // the digits that change roll up
-        RollingTextAt(texts.time, gradientStyle(m.s(61.6f).textSize(), FontWeight.Medium, theme), m.s(27.6f), m.y(107f))
-        Crossfade(texts.date, Modifier.matchParentSize(), label = "date") { date ->
-            Box(Modifier.fillMaxSize()) {
-                TextAt(date, textStyle(m.s(11.9f).textSize(), theme.textPrimary), m.s(29.3f), m.y(132f))
+        RollingTextAt(texts.time, wNumber(gradientStyle(m.s(61.6f).textSize(), FontWeight.Medium, theme)), m.s(27.6f), m.y(107f))
+        if (shows(WidgetKind.Clock, "date")) {
+            Crossfade(texts.date, Modifier.matchParentSize(), label = "date") { date ->
+                Box(Modifier.fillMaxSize()) {
+                    TextAt(date, wText(m.s(11.9f).textSize(), theme.textPrimary), m.s(29.3f), m.y(132f))
+                }
             }
         }
+        if (shows(WidgetKind.Clock, "event")) ClockEvent(calendar, onCalendar)
+    }
+}
+
+/** The line of the next event, under the clock. */
+@Composable
+private fun ClockEvent(calendar: CalendarState, onCalendar: () -> Unit) {
+    val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .padding(start = m.s(20.8f), top = m.y(149.6f))
@@ -259,7 +274,7 @@ fun ClockWidget(
             ) { text ->
                 Box(Modifier.fillMaxSize()) {
                     TextAt(
-                        text, textStyle(m.s(11.9f).textSize(), theme.textSecondary),
+                        text, wText(m.s(11.9f).textSize(), theme.textSecondary),
                         start = m.s(49.6f), baseline = m.y(22.6f), end = m.x(10f),
                     )
                 }
@@ -275,66 +290,80 @@ fun WeatherWidget(weather: Weather?, onClick: () -> Unit, modifier: Modifier = M
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     val time = rememberLiveSeconds(live)
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(28f)),
         style = GlassStyle.Card,
     ) {
-        Crossfade(
-            targetState = (weather?.kind ?: WeatherKind.PartlyCloudy) to (weather?.isDay ?: false),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = m.y(24f), end = m.s(13f))
-                .size(m.s(74f), m.s(57f)),
-            animationSpec = tween(500),
-            label = "weatherArt",
-        ) { (kind, isDay) ->
-            WeatherArt(kind = kind, isDay = isDay, modifier = Modifier.fillMaxSize(), time = { time.value })
+        if (shows(WidgetKind.Weather, "art")) {
+            Crossfade(
+                targetState = (weather?.kind ?: WeatherKind.PartlyCloudy) to (weather?.isDay ?: false),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = m.y(24f), end = m.s(13f))
+                    .size(m.s(74f), m.s(57f)),
+                animationSpec = tween(500),
+                label = "weatherArt",
+            ) { (kind, isDay) ->
+                WeatherArt(kind = kind, isDay = isDay, modifier = Modifier.fillMaxSize(), time = { time.value })
+            }
         }
         // the temperature rolls up when it gets warmer, down when it gets colder
         RollingTextAt(
             weather?.let { "${it.temperature}°" } ?: "--°",
-            gradientStyle(m.s(44.5f).textSize(), FontWeight.Normal, theme),
+            wNumber(gradientStyle(m.s(44.5f).textSize(), FontWeight.Normal, theme)),
             m.s(16f), m.y(119f),
             down = rememberFalling(weather?.temperature),
         )
-        Crossfade(weather?.description ?: "Atualizando…", Modifier.matchParentSize(), label = "weatherText") { text ->
-            Box(Modifier.fillMaxSize()) {
-                TextAt(text, textStyle(m.s(11.3f).textSize(), theme.textSecondary), m.s(17.6f), m.y(141.7f), end = m.x(8f))
+        if (shows(WidgetKind.Weather, "description")) {
+            Crossfade(weather?.description ?: "Atualizando…", Modifier.matchParentSize(), label = "weatherText") { text ->
+                Box(Modifier.fillMaxSize()) {
+                    TextAt(text, wText(m.s(11.3f).textSize(), theme.textSecondary), m.s(17.6f), m.y(141.7f), end = m.x(8f))
+                }
             }
         }
-        Glyph(
-            Modifier
-                .padding(start = m.s(18.8f), top = m.y(151f))
-                .size(m.s(12.5f)),
-        ) { pin(theme.icon) }
-        TextAt(
-            weather?.city ?: "—", textStyle(m.s(10.4f).textSize(), theme.textPrimary),
-            m.s(32.5f), m.y(160.2f), end = m.x(8f),
-        )
-        Box(
-            Modifier
-                .padding(start = m.s(17f), end = m.s(17f), top = m.y(171f))
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(listOf(theme.divider, theme.divider, theme.divider.copy(alpha = 0.08f))),
-                ),
-        )
-        val small = textStyle(m.s(14f).textSize(), theme.textPrimary)
-        Glyph(
-            Modifier
-                .padding(start = m.s(15.6f), top = m.y(180.4f))
-                .size(m.s(12f)),
-        ) { arrowUp(theme.textPrimary) }
-        RollingTextAt(weather?.let { "${it.max}°" } ?: "--°", small, m.s(31.3f), m.y(191f), down = rememberFalling(weather?.max))
-        Glyph(
-            Modifier
-                .padding(start = m.s(59.4f), top = m.y(180.4f))
-                .size(m.s(12f)),
-        ) { arrowDown(theme.textPrimary) }
-        RollingTextAt(weather?.let { "${it.min}°" } ?: "--°", small, m.s(74.5f), m.y(191f), down = rememberFalling(weather?.min))
+        if (shows(WidgetKind.Weather, "city")) {
+            Glyph(
+                Modifier
+                    .padding(start = m.s(18.8f), top = m.y(151f))
+                    .size(m.s(12.5f)),
+            ) { pin(theme.icon) }
+            TextAt(
+                weather?.city ?: "—", wText(m.s(10.4f).textSize(), theme.textPrimary),
+                m.s(32.5f), m.y(160.2f), end = m.x(8f),
+            )
+        }
+        if (shows(WidgetKind.Weather, "range")) WeatherRange(weather)
     }
+}
+
+/** The highest and the lowest of the day, at the bottom of the weather card. */
+@Composable
+private fun BoxScope.WeatherRange(weather: Weather?) {
+    val m = LocalMetrics.current
+    val theme = LocalTheme.current
+    Box(
+        Modifier
+            .padding(start = m.s(17f), end = m.s(17f), top = m.y(171f))
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(
+                Brush.horizontalGradient(listOf(theme.divider, theme.divider, theme.divider.copy(alpha = 0.08f))),
+            ),
+    )
+    val small = wText(m.s(14f).textSize(), theme.textPrimary)
+    Glyph(
+        Modifier
+            .padding(start = m.s(15.6f), top = m.y(180.4f))
+            .size(m.s(12f)),
+    ) { arrowUp(theme.textPrimary) }
+    RollingTextAt(weather?.let { "${it.max}°" } ?: "--°", small, m.s(31.3f), m.y(191f), down = rememberFalling(weather?.max))
+    Glyph(
+        Modifier
+            .padding(start = m.s(59.4f), top = m.y(180.4f))
+            .size(m.s(12f)),
+    ) { arrowDown(theme.textPrimary) }
+    RollingTextAt(weather?.let { "${it.min}°" } ?: "--°", small, m.s(74.5f), m.y(191f), down = rememberFalling(weather?.min))
 }
 
 // ---------------------------------------------------------------- battery
@@ -344,12 +373,14 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     val time = rememberLiveSeconds(live)
+    val water = shows(WidgetKind.Battery, "water")
+    val ring = numberColors(theme.ring)
     // the ring fills up to the charge when it shows, and follows it after
     val fill = remember { Animatable(0f) }
     LaunchedEffect(battery.level) {
         fill.animateTo(battery.level.coerceIn(0, 100) / 100f, spring(dampingRatio = 0.9f, stiffness = 45f))
     }
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.95f, bounce = true, onClick = onClick),
         shape = GlassShape(m.s(26f)),
         style = GlassStyle.Card,
@@ -369,7 +400,7 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
             val inner = size.width / 2f - sw * 1.9f
             val c = center
             val drop = Path().apply { addOval(Rect(c.x - inner, c.y - inner, c.x + inner, c.y + inner)) }
-            clipPath(drop) {
+            if (water) clipPath(drop) {
                 val s = time.value
                 val surface = c.y + inner - 2f * inner * fill.value
                 val amp = inner * 0.06f
@@ -382,10 +413,10 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
                     lineTo(c.x + inner, c.y + inner)
                     close()
                 }
-                drawPath(wave(2f, 1.4f), theme.ring.last().copy(alpha = 0.16f))
+                drawPath(wave(2f, 1.4f), ring.last().copy(alpha = 0.16f))
                 drawPath(
                     wave(0f, 2.1f),
-                    Brush.verticalGradient(theme.ring.map { it.copy(alpha = 0.3f) }, startY = surface, endY = c.y + inner),
+                    Brush.verticalGradient(ring.map { it.copy(alpha = 0.3f) }, startY = surface, endY = c.y + inner),
                 )
                 if (battery.charging && s > 0f) {
                     for (b in 0 until 4) {
@@ -400,34 +431,37 @@ fun BatteryWidget(battery: BatteryInfo, onClick: () -> Unit, modifier: Modifier 
             if (sweep > 0.5f) {
                 drawArc(
                     Brush.linearGradient(
-                        theme.ring,
+                        ring,
                         start = Offset(size.width, 0f), end = Offset(0f, size.height),
                     ),
                     -90f, sweep, false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Round),
                 )
             }
         }
-        Crossfade(
-            battery.charging,
-            Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = m.y(34.9f))
-                .size(m.s(17.6f), m.s(29f)),
-            label = "charging",
-        ) { charging ->
-            Glyph(Modifier.fillMaxSize()) { phone(theme.lavender, charging) }
+        if (shows(WidgetKind.Battery, "icon")) {
+            Crossfade(
+                battery.charging,
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = m.y(34.9f))
+                    .size(m.s(17.6f), m.s(29f)),
+                label = "charging",
+            ) { charging ->
+                Glyph(Modifier.fillMaxSize()) { phone(theme.lavender, charging) }
+            }
         }
+        val label = shows(WidgetKind.Battery, "label")
         RollingTextAt(
             "${battery.level}%",
-            textStyle(m.s(27.2f).textSize(), theme.textPrimary).copy(textAlign = TextAlign.Center),
-            0.dp, m.y(116.9f), align = Alignment.TopCenter,
+            wNumber(wText(m.s(27.2f).textSize(), theme.textPrimary).copy(textAlign = TextAlign.Center)),
+            0.dp, if (label) m.y(116.9f) else m.y(124f), align = Alignment.TopCenter,
             down = rememberFalling(battery.level),
         )
-        Crossfade(battery.charging, Modifier.matchParentSize(), label = "chargingText") { charging ->
+        if (label) Crossfade(battery.charging, Modifier.matchParentSize(), label = "chargingText") { charging ->
             Box(Modifier.fillMaxSize()) {
                 TextAt(
                     if (charging) "Carregando" else "Bateria",
-                    textStyle(m.s(11.8f).textSize(), theme.textSecondary).copy(textAlign = TextAlign.Center),
+                    wText(m.s(11.8f).textSize(), theme.textSecondary).copy(textAlign = TextAlign.Center),
                     0.dp, m.y(132.5f), align = Alignment.TopCenter,
                 )
             }
@@ -685,7 +719,7 @@ fun MediaWidget(
         label = "art",
     )
     val corner = cornerRadius(m.s(26f))
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true) { if (!media.hasAccess) onGrantAccess() else onOpen() },
         shape = GlassShape(m.s(26f)),
         style = GlassStyle.Card,
@@ -723,18 +757,18 @@ fun MediaWidget(
                     }
                 }
                 TextAt(
-                    t.title, textStyle(m.s(12.9f).textSize(), theme.textPrimary, FontWeight.Medium),
+                    t.title, wText(m.s(12.9f).textSize(), theme.textPrimary, FontWeight.Medium),
                     m.s(103.9f), m.y(53.8f), end = m.x(14f),
                 )
                 TextAt(
-                    t.subtitle, textStyle(m.s(12.2f).textSize(), theme.textMuted),
+                    t.subtitle, wText(m.s(12.2f).textSize(), theme.textMuted),
                     m.s(103.9f), m.y(69f), end = m.x(14f),
                 )
             }
         }
         // source app badge
         val badge = m.s(20.3f)
-        Crossfade(
+        if (shows(WidgetKind.Media, "badge")) Crossfade(
             media.packageName,
             Modifier
                 .align(Alignment.TopEnd)
@@ -753,7 +787,7 @@ fun MediaWidget(
             }
         }
         // progress
-        Canvas(
+        if (shows(WidgetKind.Media, "progress")) Canvas(
             Modifier
                 .padding(start = m.s(20.8f), end = m.s(15.8f), top = m.y(96.6f))
                 .fillMaxWidth()
@@ -778,8 +812,10 @@ fun MediaWidget(
         val controlsTop = m.y(123.4f)
         val dim = if (media.active || media.remembered || !media.hasAccess) 1f else 0.85f
         val iconColor = theme.icon.copy(alpha = dim)
-        ControlButton(m.x(31.8f), controlsTop, m.s(15.5f), "Aleatório", onShuffle) {
-            shuffle(if (media.shuffle) theme.violetLight else iconColor)
+        if (shows(WidgetKind.Media, "shuffle")) {
+            ControlButton(m.x(31.8f), controlsTop, m.s(15.5f), "Aleatório", onShuffle) {
+                shuffle(if (media.shuffle) theme.violetLight else iconColor)
+            }
         }
         ControlButton(
             m.x(75f), controlsTop, m.s(14f), "Anterior",
@@ -817,7 +853,9 @@ fun MediaWidget(
                 onNext()
             },
         ) { translate(left = nextNudge.value * 4.dp.toPx()) { skipNext(iconColor) } }
-        ControlButton(m.x(212f), controlsTop, m.s(16f), "Saída de áudio", onOutput) { output(iconColor) }
+        if (shows(WidgetKind.Media, "output")) {
+            ControlButton(m.x(212f), controlsTop, m.s(16f), "Saída de áudio", onOutput) { output(iconColor) }
+        }
     }
 }
 
@@ -854,24 +892,27 @@ fun SearchBar(
 ) {
     val m = LocalMetrics.current
     val theme = LocalTheme.current
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.98f, onClick = onSearch),
         shape = GlassShape.Pill,
         style = GlassStyle.Pill,
         contentAlignment = Alignment.CenterStart,
     ) {
-        Glyph(
-            Modifier
-                .padding(start = m.s(31f) - m.s(13.2f))
-                .size(m.s(26.4f)),
-        ) { googleG() }
+        val logo = shows(WidgetKind.Search, "logo")
+        if (logo) {
+            Glyph(
+                Modifier
+                    .padding(start = m.s(31f) - m.s(13.2f))
+                    .size(m.s(26.4f)),
+            ) { googleG() }
+        }
         BasicText(
             "Pesquisar...",
-            style = textStyle(m.s(12.3f).textSize(), theme.textMuted),
-            modifier = Modifier.padding(start = m.s(63.5f)),
+            style = wText(m.s(12.3f).textSize(), theme.textMuted),
+            modifier = Modifier.padding(start = if (logo) m.s(63.5f) else m.s(26f)),
         )
         val touch = 44.dp
-        Box(
+        if (shows(WidgetKind.Search, "mic")) Box(
             Modifier
                 .align(Alignment.CenterEnd)
                 .offset(x = -(m.s(374.4f - 298f) - touch / 2))
@@ -881,7 +922,7 @@ fun SearchBar(
         ) {
             Glyph(Modifier.size(m.s(17f), m.s(23f))) { googleMic() }
         }
-        Box(
+        if (shows(WidgetKind.Search, "lens")) Box(
             Modifier
                 .align(Alignment.CenterEnd)
                 .offset(x = -(m.s(374.4f - 342.6f) - touch / 2))

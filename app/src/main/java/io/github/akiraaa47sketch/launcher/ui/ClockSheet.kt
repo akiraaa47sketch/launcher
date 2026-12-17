@@ -52,7 +52,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
 import kotlin.math.roundToInt
 
 /** The name of a weight of the font (0..1). */
-private fun weightName(v: Float): String = when ((100 + v * 800).roundToInt()) {
+internal fun weightName(v: Float): String = when ((100 + v * 800).roundToInt()) {
     in 0..199 -> "Finíssimo"
     in 200..349 -> "Fino"
     in 350..449 -> "Normal"
@@ -79,7 +79,7 @@ fun ClockStyleContent(style: ClockStyle, now: Long, is24h: Boolean, update: (Clo
         DigitalClockWidget(now, is24h, {}, Modifier.fillMaxSize(), style)
     }
     SheetSection("Fonte")
-    FontGrid(style) { font -> update(style.copy(font = font)) }
+    FontGrid(style.font, style.fontWeight, style.color) { font -> update(style.copy(font = font)) }
     GlassSlider("Peso", style.weight, { v -> update(style.copy(weight = v)) }) { weightName(it) }
     GlassSlider("Tamanho", style.size, { v -> update(style.copy(size = v)) })
     GlassSlider("Esticar", style.stretch, { v -> update(style.copy(stretch = v)) }) {
@@ -104,15 +104,15 @@ fun ClockStyleContent(style: ClockStyle, now: Long, is24h: Boolean, update: (Clo
     SheetButton("Voltar ao original") { update(ClockStyle()) }
 }
 
-/** The fonts, four in a row, each showing its digits. */
+/** The fonts, four in a row, each showing its digits in [color] and [weight] (100..900). */
 @Composable
-private fun FontGrid(style: ClockStyle, onSelect: (ClockFont) -> Unit) {
+internal fun FontGrid(current: ClockFont, weight: Int, color: ClockColor, onSelect: (ClockFont) -> Unit) {
     val theme = LocalTheme.current
     Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ClockFont.entries.chunked(4).forEach { line ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 line.forEach { font ->
-                    val on = font == style.font
+                    val on = font == current
                     val lit by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.7f, stiffness = 500f), label = "font")
                     Column(
                         Modifier
@@ -131,9 +131,9 @@ private fun FontGrid(style: ClockStyle, onSelect: (ClockFont) -> Unit) {
                         BasicText(
                             "12",
                             style = TextStyle(
-                                brush = clockBrush(style.color, theme),
-                                fontFamily = clockFamily(font, style.fontWeight),
-                                fontWeight = FontWeight(style.fontWeight),
+                                brush = clockBrush(color, theme),
+                                fontFamily = clockFamily(font, weight),
+                                fontWeight = FontWeight(weight),
                                 fontSize = 30.dp.textSize(),
                             ),
                             maxLines = 1,
@@ -150,7 +150,7 @@ private fun FontGrid(style: ClockStyle, onSelect: (ClockFont) -> Unit) {
 
 /** The colours, as round swatches; the chosen one has a ring and stands a little bigger. */
 @Composable
-private fun ColorRow(chosen: ClockColor, onSelect: (ClockColor) -> Unit) {
+internal fun ColorRow(chosen: ClockColor, onSelect: (ClockColor) -> Unit) {
     val theme = LocalTheme.current
     Row(
         Modifier

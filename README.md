@@ -204,13 +204,38 @@ edição:
   página), **Fundo** (papel de parede) e **Pronto**.
 
 Widgets do próprio launcher: relógio, clima, bateria, música, **player de
-música** e **letra da música** (veja abaixo), pesquisa, relógio analógico,
+música**, **letra da música** e **álbuns (Spotify)** (veja abaixo), pesquisa, relógio analógico,
 **relógio digital** (com fonte, tamanho e cor à sua escolha, veja abaixo),
 **timer**, **água**, agenda da semana, previsão dos próximos dias, nota (um
 lembrete escrito por você), espaço vazio e linhas de apps. Em **De outros
 apps** aparecem os widgets dos apps instalados (Spotify, Google, Agenda…):
 eles ganham um fundo de vidro (o botão **vidro** do modo de edição tira esse
 fundo, para widgets que já têm o próprio) e também podem ser redimensionados.
+
+### Estilo de cada widget
+
+Todo widget do launcher (menos o espaço vazio) tem o seu **estilo**: no modo
+de edição, escolha o widget e toque em **estilo** na barra de baixo. Uma
+prévia do widget fica no alto da folha e muda na hora:
+
+- a **cor**: a do tema ou roxo, azul, ciano, verde, amarelo, laranja,
+  vermelho, rosa e neutro (o vidro, os anéis, o desenho do clima, os textos,
+  tudo segue a cor);
+- a **fonte** (as mesmas sete do relógio digital) e o **peso**, de fino a
+  grosso (ou como o widget foi desenhado);
+- a **cor dos números** (horas, temperatura, bateria, timer, copos…);
+- o **tamanho do texto** da nota e da agenda;
+- **o que aparece**: cada widget tem a sua lista, por exemplo o dia, a data e
+  o evento no relógio; o desenho, a descrição, a cidade e a máxima/mínima no
+  clima; o ponteiro dos **segundos** e os **números** no relógio analógico; o
+  logo, o microfone e o Lens na pesquisa; a capa colorindo o fundo nos
+  players;
+- o **vidro**: com ou sem cartão de vidro (sem ele, o widget fica direto no
+  papel de parede, com uma sombra leve nos textos) e a **transparência** só
+  desse widget, ou igual à da tela inicial.
+
+**Voltar ao original** desfaz tudo. O relógio digital tem a sua própria folha,
+com ainda mais opções (veja abaixo).
 
 ### Relógio digital
 
@@ -379,6 +404,42 @@ Só o nome da música, o do artista e a duração são enviados, e só enquanto 
 um widget de letra na tela inicial. Cada letra encontrada (ou não) fica
 guardada no celular, então uma música é buscada uma vez só.
 
+### Álbuns (Spotify)
+
+Em **Widgets → Álbuns (Spotify)** há um player completo com uma prateleira de
+álbuns e playlists: **toque num álbum e ele começa a tocar**. O widget tem:
+
+- a capa, a música, o artista e o álbum, nas cores da capa (como o player);
+- a barra para **escolher o minuto** (arraste ou toque num ponto);
+- aleatório, **voltar 15 s**, anterior, **tocar/pausar**, próxima, **avançar
+  15 s** e **repetir** (tudo / esta música / desligado);
+- os botões do próprio app (curtir e outros, quando o app oferece) e a saída de
+  áudio;
+- as abas **Álbuns** (a prateleira; o que está tocando fica marcado) e **A
+  seguir** (a fila do app: toque numa música para pular até ela);
+- o **+**, que abre a lista de álbuns.
+
+**Como pôr álbuns na prateleira:**
+
+1. No Spotify, abra o álbum ou a playlist → **⋯** → **Compartilhar** →
+   **Copiar link**, e no widget toque em **+** → **Colar o link copiado**; ou
+2. em **Compartilhar**, escolha **Widget de álbuns** (o Glass Launcher aparece
+   na lista de apps); ou
+3. com um álbum tocando, toque em **+** → **Guardar este álbum**.
+
+Os álbuns que você ouve também aparecem sozinhos no fim da prateleira, como
+*ouvidos há pouco* (os 12 últimos), até você guardá-los ou esquecê-los. Na
+lista dá para mudar a ordem e tirar álbuns.
+
+O nome e a capa de um link vêm do oEmbed público do Spotify
+(`open.spotify.com/oembed`): só o link é enviado, sem conta nem login. Para
+tocar, o launcher pede o álbum ao Spotify pelo controle de mídia (o mesmo do
+card de música, por isso precisa do *acesso às notificações*); se o Spotify
+estiver fechado ou não atender, ele abre o Spotify já no álbum. Limitações: o
+Spotify não documenta esse pedido, então em alguns celulares ou versões ele
+pode abrir o app em vez de tocar direto, ou começar no modo aleatório; e a
+aba **A seguir** só aparece quando o app informa a fila.
+
 ## Volume estilo iPhone
 
 Na tela inicial, os botões de volume mostram uma **barra de vidro** no lado da
@@ -509,7 +570,7 @@ sistema para manter os 120 Hz durante as animações.
 |---|---|
 | Localização | Clima da cidade onde você está. Sem ela, usa a cidade escolhida nas configurações (padrão: Itapetininga). |
 | Agenda | Próximo evento no relógio e o widget de agenda. |
-| Acesso a notificações | Card de música e ilha: ver o que está tocando (Spotify, YouTube Music, Deezer etc.), chamadas, timers e GPS. |
+| Acesso a notificações | Card de música, players, widget de álbuns e ilha: ver o que está tocando (Spotify, YouTube Music, Deezer etc.) e pedir um álbum, chamadas, timers e GPS. |
 | Acesso a todos os arquivos (Android 13+) ou Armazenamento (8.1 a 12) | Usar o papel de parede do celular por trás do vidro. |
 | Acessibilidade (Glass Launcher: volume e ilha) | Barra de volume e ilha por cima dos outros apps, e bloquear o celular com dois toques. Na tela inicial a barra de volume funciona sem isso. |
 | Modificar configurações do sistema | Brilho e rotação automática na central de controle. |
@@ -534,7 +595,8 @@ mesma chave.
   Inclui testes do layout da tela inicial, das cores do papel de parede, das
   categorias e da ordem das pastas da gaveta, das cores tiradas das capas, do
   volume, das letras (leitura do formato LRC, escolha da gravação certa e o
-  que fica guardado, com um LRCLIB de mentira) e dos fluxos do app (menu, adicionar widget,
+  que fica guardado, com um LRCLIB de mentira), do estilo dos widgets, dos
+  links do Spotify e da prateleira de álbuns (com um oEmbed de mentira) e dos fluxos do app (menu, adicionar widget,
   redimensionar e arrastar apps e widgets com um dedo simulado, pastas e busca
   da gaveta, teclas de volume).
 - Papel de parede padrão: `python3 tools/wallpaper/generate_wallpaper.py`

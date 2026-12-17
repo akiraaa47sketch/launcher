@@ -74,7 +74,7 @@ import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.Palette
 
 /** The sheets opened from the home screen. */
-enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note, Volume, Island, Clock }
+enum class Sheet { HomeMenu, Appearance, Wallpaper, Settings, Music, City, Widgets, Note, Volume, Island, Clock, Look, Albums }
 
 @Composable
 fun HomeMenuContent(

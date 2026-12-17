@@ -65,6 +65,7 @@ enum class WidgetKind(
     Lyrics("Letra da música", "O que toca, com a letra acompanhando a música", 374.4f, 250f, 170f, 440f),
     Timer("Timer", "Gire o anel para escolher os minutos e toque para começar", 160f, 170f, 120f, 300f),
     Water("Água", "Um copo que enche a cada toque, até a meta do dia", 160f, 160f, 120f, 300f),
+    Albums("Álbuns (Spotify)", "Escolha um álbum ou playlist e toque, com todos os controles", 374.4f, 380f, 250f, 560f),
 }
 
 /** One widget in a row: one of the launcher's own, or another app's widget. */
@@ -83,8 +84,13 @@ sealed interface WidgetItem {
         override val weight: Float = kind.width,
         /** The text of a note. */
         val text: String = "",
-        /** How it looks, for the widgets that can be styled (the digital clock: a [ClockStyle]). */
+        /**
+         * What it keeps: the look of the digital clock (a [ClockStyle]), the minutes of
+         * the timer, the glasses of water.
+         */
         val style: String = "",
+        /** How it looks (a [WidgetLook]): its colour, font, glass and the parts it shows. */
+        val look: String = "",
     ) : WidgetItem {
         override fun withWeight(weight: Float) = copy(weight = weight)
     }
@@ -421,6 +427,14 @@ data class HomeLayout(
         row.copy(
             items = row.items.map {
                 if (it.id == itemId && it is WidgetItem.BuiltIn) it.copy(style = style) else it
+            },
+        )
+    }
+
+    fun withLook(itemId: Long, look: String): HomeLayout = mapRowOf(itemId) { row ->
+        row.copy(
+            items = row.items.map {
+                if (it.id == itemId && it is WidgetItem.BuiltIn) it.copy(look = look) else it
             },
         )
     }
@@ -846,6 +860,7 @@ data class HomeLayout(
                                 .put("type", "builtin").put("id", item.id).put("kind", item.kind.name)
                                 .put("weight", item.weight.toDouble()).put("text", item.text)
                                 .apply { if (item.style.isNotEmpty()) put("style", item.style) }
+                                .apply { if (item.look.isNotEmpty()) put("look", item.look) }
                             is WidgetItem.Hosted -> JSONObject()
                                 .put("type", "hosted").put("id", item.id).put("appWidgetId", item.appWidgetId)
                                 .put("provider", item.provider).put("weight", item.weight.toDouble())
@@ -894,6 +909,7 @@ data class HomeLayout(
                                                 io.optDouble("weight", kind.width.toDouble()).toFloat(),
                                                 io.optString("text", ""),
                                                 io.optString("style", ""),
+                                                io.optString("look", ""),
                                             )
                                         }.getOrNull()
                                         "hosted" -> WidgetItem.Hosted(

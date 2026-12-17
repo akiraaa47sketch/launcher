@@ -76,7 +76,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.note
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.playPause
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
-import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
+import io.github.akiraaa47sketch.launcher.data.WidgetKind
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
@@ -107,7 +107,9 @@ fun LyricsWidget(
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     val track = rememberShownTrack(media, sourceLabel)
-    val look = rememberCoverLook(track.art)
+    val coverColors = shows(WidgetKind.Lyrics, "cover")
+    val card = LocalWidgetLook.current.card
+    val look = rememberCoverLook(track.art?.takeIf { coverColors })
     val paint = rememberCoverPaint(look)
     val design = m.s(28f)
     val corner = cornerRadius(design)
@@ -117,13 +119,13 @@ fun LyricsWidget(
         lyrics is LyricsState.Failed -> onRetry
         else -> onOpen
     }
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true, onClick = tap),
         shape = GlassShape(design),
         style = GlassStyle.Card,
         bloom = false,
     ) {
-        CoverBackdrop(look, paint, corner, bottomShade = 0.6f)
+        if (coverColors && card) CoverBackdrop(look, paint, corner, bottomShade = 0.6f)
         val side = m.s(18f)
         val cover = m.s(46f)
         val top = m.s(16f)
@@ -154,11 +156,11 @@ fun LyricsWidget(
                 val shadow = Shadow(Color.Black.copy(alpha = 0.3f), Offset(0f, 1f), 5f)
                 val textStart = side + cover + m.s(12f)
                 TextAt(
-                    t.title, textStyle(m.s(15f).textSize(), Color.White, FontWeight.Bold, shadow),
+                    t.title, wText(m.s(15f).textSize(), Color.White, FontWeight.Bold, shadow),
                     textStart, top + cover * 0.42f, end = side + m.s(46f),
                 )
                 TextAt(
-                    t.subtitle, textStyle(m.s(12.5f).textSize(), Color.White.copy(alpha = 0.7f), shadow = shadow),
+                    t.subtitle, wText(m.s(12.5f).textSize(), Color.White.copy(alpha = 0.7f), shadow = shadow),
                     textStart, top + cover * 0.82f, end = side + m.s(46f),
                 )
             }
@@ -251,11 +253,11 @@ private fun Message(title: String, text: String, dots: Boolean = false) {
             PauseDots(progress = { 0.5f }, active = true, color = Color.White, modifier = Modifier.size(m.s(54f), m.s(18f)))
             Spacer(Modifier.height(m.s(8f)))
         }
-        BasicText(title, style = textStyle(m.s(19f).textSize(), Color.White, FontWeight.Bold).copy(textAlign = TextAlign.Center))
+        BasicText(title, style = wText(m.s(19f).textSize(), Color.White, FontWeight.Bold).copy(textAlign = TextAlign.Center))
         Spacer(Modifier.height(m.s(4f)))
         BasicText(
             text,
-            style = textStyle(m.s(12.5f).textSize(), Color.White.copy(alpha = 0.66f)).copy(textAlign = TextAlign.Center),
+            style = wText(m.s(12.5f).textSize(), Color.White.copy(alpha = 0.66f)).copy(textAlign = TextAlign.Center),
             maxLines = 3,
         )
     }
@@ -347,7 +349,7 @@ private fun SyncedLyrics(
         if (scroll.value.isNaN()) scroll.snapTo(target) else scroll.animateTo(target, spring(dampingRatio = 0.86f, stiffness = 110f))
     }
 
-    val lineStyle = textStyle(m.s(21f).textSize(), Color.White, FontWeight.ExtraBold)
+    val lineStyle = wText(m.s(21f).textSize(), Color.White, FontWeight.ExtraBold)
     val gap = with(density) { m.s(12f).roundToPx() }
     Box(
         modifier
@@ -525,7 +527,7 @@ private fun PlainLyrics(lyrics: Lyrics, media: MediaState, live: Boolean, modifi
         Layout(
             content = {
                 lyrics.lines.forEach { line ->
-                    BasicText(line.text, style = textStyle(m.s(17f).textSize(), Color.White.copy(alpha = 0.86f), FontWeight.Bold))
+                    BasicText(line.text, style = wText(m.s(17f).textSize(), Color.White.copy(alpha = 0.86f), FontWeight.Bold))
                 }
             },
             modifier = Modifier.graphicsLayer { translationY = -scroll.value },

@@ -90,7 +90,7 @@ import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.skipNext
 import io.github.akiraaa47sketch.launcher.ui.icons.Glyphs.skipPrevious
 import io.github.akiraaa47sketch.launcher.ui.theme.LocalTheme
 import io.github.akiraaa47sketch.launcher.ui.theme.textSize
-import io.github.akiraaa47sketch.launcher.ui.theme.textStyle
+import io.github.akiraaa47sketch.launcher.data.WidgetKind
 import io.github.akiraaa47sketch.launcher.util.Blur
 import java.util.Collections
 import java.util.Locale
@@ -268,7 +268,9 @@ fun PlayerWidget(
     val m = LocalMetrics.current
     val theme = LocalTheme.current
     val shownTrack = rememberShownTrack(media, sourceLabel)
-    val look = rememberCoverLook(shownTrack.art)
+    val coverColors = shows(WidgetKind.Player, "cover")
+    val card = LocalWidgetLook.current.card
+    val look = rememberCoverLook(shownTrack.art?.takeIf { coverColors })
     val paint = rememberCoverPaint(look)
     val deep = paint.deep
     val deep2 = paint.deep2
@@ -300,14 +302,14 @@ fun PlayerWidget(
 
     val design = m.s(28f)
     val corner = cornerRadius(design)
-    GlassBox(
+    WidgetCard(
         modifier = modifier.pressable(pressedScale = 0.97f, bounce = true) { if (!media.hasAccess) onGrantAccess() else onOpen() },
         shape = GlassShape(design),
         style = GlassStyle.Card,
         bloom = false,
     ) {
         val cardShape = RoundedCornerShape(corner)
-        CoverBackdrop(look, paint, corner)
+        if (coverColors && card) CoverBackdrop(look, paint, corner)
 
         BoxWithConstraints(Modifier.matchParentSize()) {
             val side = m.x(18f)
@@ -355,18 +357,18 @@ fun PlayerWidget(
                     }
                     TextAt(
                         t.title,
-                        textStyle(m.s(17f).textSize(), Color.White, FontWeight.Bold, shadow),
+                        wText(m.s(17f).textSize(), Color.White, FontWeight.Bold, shadow),
                         textStart, coverTop + cover * 0.36f, end = side,
                     )
                     TextAt(
                         t.subtitle,
-                        textStyle(m.s(13.5f).textSize(), Color.White.copy(alpha = 0.74f), shadow = shadow),
+                        wText(m.s(13.5f).textSize(), Color.White.copy(alpha = 0.74f), shadow = shadow),
                         textStart, coverTop + cover * 0.6f, end = side,
                     )
                 }
             }
             // the app that plays
-            Crossfade(
+            if (shows(WidgetKind.Player, "source")) Crossfade(
                 media.packageName?.takeIf { media.hasAccess },
                 Modifier
                     .padding(start = textStart, end = side)
@@ -380,7 +382,7 @@ fun PlayerWidget(
                             Spacer(Modifier.width(m.s(6f)))
                             BasicText(
                                 sourceLabel,
-                                style = textStyle(m.s(11.5f).textSize(), Color.White.copy(alpha = 0.6f), FontWeight.Medium),
+                                style = wText(m.s(11.5f).textSize(), Color.White.copy(alpha = 0.6f), FontWeight.Medium),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -405,8 +407,10 @@ fun PlayerWidget(
             val gap = m.x(66f)
             val dim = if (media.active || media.remembered || !media.hasAccess) 1f else 0.85f
             val iconColor = Color.White.copy(alpha = 0.92f * dim)
-            ControlButton(center - gap * 2, controlsY, m.s(17f), "Aleatório", onShuffle) {
-                shuffle(if (media.shuffle) accent.value else iconColor)
+            if (shows(WidgetKind.Player, "shuffle")) {
+                ControlButton(center - gap * 2, controlsY, m.s(17f), "Aleatório", onShuffle) {
+                    shuffle(if (media.shuffle) accent.value else iconColor)
+                }
             }
             ControlButton(
                 center - gap, controlsY, m.s(20f), "Anterior",
@@ -449,7 +453,9 @@ fun PlayerWidget(
                     onNext()
                 },
             ) { translate(left = nextNudge.value * 4.dp.toPx()) { skipNext(iconColor) } }
-            ControlButton(center + gap * 2, controlsY, m.s(18f), "Saída de áudio", onOutput) { output(iconColor) }
+            if (shows(WidgetKind.Player, "output")) {
+                ControlButton(center + gap * 2, controlsY, m.s(18f), "Saída de áudio", onOutput) { output(iconColor) }
+            }
         }
     }
 }
@@ -460,7 +466,7 @@ fun PlayerWidget(
  * tap on it, jumps through the song.
  */
 @Composable
-private fun BoxScope.ProgressBar(
+internal fun BoxScope.ProgressBar(
     media: MediaState,
     liveProgress: Boolean,
     accent: State<Color>,
@@ -637,7 +643,7 @@ private fun BoxScope.Times(
     }
     second.longValue
     val at = scrubMs ?: position(SystemClock.elapsedRealtime())
-    val style = textStyle(m.s(11f).textSize(), Color.White.copy(alpha = 0.66f), FontWeight.Medium)
+    val style = wText(m.s(11f).textSize(), Color.White.copy(alpha = 0.66f), FontWeight.Medium)
     TextAt(playTime(at), style, side, baseline)
     TextAt(
         "−" + playTime(duration - at),

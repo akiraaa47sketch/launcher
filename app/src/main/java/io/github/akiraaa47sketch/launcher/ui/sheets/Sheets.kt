@@ -408,12 +408,14 @@ fun SheetTextField(
     placeholder: String,
     buttonText: String,
     singleLine: Boolean = true,
+    /** The keyboard comes up at once (off: only when the field is tapped). */
+    autoFocus: Boolean = true,
     onDone: (String) -> Unit,
 ) {
     val theme = LocalTheme.current
     var text by remember { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { if (autoFocus) runCatching { focus.requestFocus() } }
     Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
         GlassBox(
             modifier = Modifier

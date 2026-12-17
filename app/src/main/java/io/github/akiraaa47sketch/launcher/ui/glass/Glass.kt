@@ -288,6 +288,12 @@ class GlassEngine(
         return GlassEngine(backdrop, glowLit, rimLit, rootSize, settings, theme, density, frosted, b)
     }
 
+    /** The same glass in the colours of [theme] (a widget with a colour of its own). */
+    fun withTheme(theme: ThemeColors): GlassEngine {
+        if (theme == this.theme) return this
+        return GlassEngine(backdrop, glowLit, rimLit, rootSize, settings, theme, density, frosted, body)
+    }
+
     /**
      * Maps the wallpaper images onto an element whose top-left corner is at [position]
      * (root px) and that is shown [layerScale] times its size (inside a shrunk page).

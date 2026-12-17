@@ -141,6 +141,17 @@ import io.github.akiraaa47sketch.launcher.data.LyricsText
 import io.github.akiraaa47sketch.launcher.data.Lyrics
 import io.github.akiraaa47sketch.launcher.data.LyricsQuery
 import io.github.akiraaa47sketch.launcher.data.LyricsState
+import io.github.akiraaa47sketch.launcher.data.AlbumEntry
+import io.github.akiraaa47sketch.launcher.data.QueueEntry
+import io.github.akiraaa47sketch.launcher.data.SavedAlbum
+import io.github.akiraaa47sketch.launcher.data.SpotifyType
+import io.github.akiraaa47sketch.launcher.data.WidgetLook
+import io.github.akiraaa47sketch.launcher.data.WidgetParts
+import io.github.akiraaa47sketch.launcher.data.WidgetTint
+import io.github.akiraaa47sketch.launcher.ui.WidgetLookContent
+import io.github.akiraaa47sketch.launcher.ui.AlbumsContent
+import io.github.akiraaa47sketch.launcher.ui.AlbumsSheetActions
+import io.github.akiraaa47sketch.launcher.ui.home.WidgetPreview
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1427,5 +1438,185 @@ class HomeScreenshotTest {
         compose.onNodeWithText("Ver a letra do que toca").performClick()
         compose.waitForIdle()
         assertTrue(enabled)
+    }
+
+    // ------------------------------------------------------------------ styles and albums
+
+    /** A square cover in two colours with a ring, for the albums of the shelf. */
+    private fun cover(top: Long, bottom: Long, ring: Long = 0xCCFFFFFF): androidx.compose.ui.graphics.ImageBitmap {
+        val size = 160
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(0f, 0f, 0f, size.toFloat(), top.toInt(), bottom.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 10f
+        paint.color = ring.toInt()
+        canvas.drawCircle(size * 0.62f, size * 0.42f, size * 0.22f, paint)
+        return bitmap.asImageBitmap()
+    }
+
+    private val shelf: List<AlbumEntry>
+        get() = listOf(
+            AlbumEntry(SavedAlbum("heard:com.spotify.music|around the fur|deftones", "Around the Fur", "Deftones", pinned = true, at = 5), FakeIcons.albumArt(160)),
+            AlbumEntry(SavedAlbum("spotify:album:a1", "Pôr do Sol", "Banda Imaginária", uri = "spotify:album:a1", pinned = true, at = 4), otherArt()),
+            AlbumEntry(SavedAlbum("spotify:playlist:p1", "Para correr", "Spotify", SpotifyType.Playlist, "spotify:playlist:p1", pinned = true, at = 3), cover(0xFF1DB954, 0xFF0B3D20)),
+            AlbumEntry(SavedAlbum("spotify:album:a2", "Maré Alta", "Quarteto do Cais", uri = "spotify:album:a2", pinned = true, at = 2), cover(0xFF2B6CB0, 0xFF0A1F3D, 0xCCFFD27A)),
+            AlbumEntry(SavedAlbum("heard:com.spotify.music|neon|cidade", "Neon", "Cidade", at = 1), cover(0xFFE04AA8, 0xFF2A0B3D)),
+        )
+
+    private val albumPlaying: MediaState
+        get() = media.copy(
+            album = "Around the Fur",
+            albumArtist = "Deftones",
+            shuffle = true,
+            repeat = android.support.v4.media.session.PlaybackStateCompat.REPEAT_MODE_ALL,
+            queue = listOf(
+                QueueEntry(1, "My Own Summer (Shove It)", "Deftones"),
+                QueueEntry(2, "Lhabia", "Deftones"),
+                QueueEntry(3, "Mascara", "Deftones"),
+                QueueEntry(4, "Around the Fur", "Deftones"),
+                QueueEntry(5, "Rickets", "Deftones"),
+                QueueEntry(6, "Be Quiet and Drive (Far Away)", "Deftones"),
+            ),
+            queueId = 1,
+        )
+
+    private fun albumsPage(look: WidgetLook = WidgetLook()): HomeLayout {
+        val page = HomePage(listOf(WidgetRow(5001L, 0f, 400f, listOf(WidgetItem.BuiltIn(5002L, WidgetKind.Albums, look = look.toJson())))))
+        return layout.copy(pages = layout.pages + page)
+    }
+
+    /** The albums widget: what plays, every control, the shelf of albums and what comes next. */
+    @Test
+    fun albumsWidget() {
+        val withPage = albumsPage()
+        val played = mutableListOf<String>()
+        val jumps = mutableListOf<Long>()
+        var repeats = 0
+        val actions = object : HomeActions {
+            override fun playAlbum(key: String) {
+                played += key
+            }
+            override fun mediaJump(deltaMs: Long) {
+                jumps += deltaMs
+            }
+            override fun mediaRepeat() {
+                repeats++
+            }
+        }
+        val playing = data.copy(media = albumPlaying, albums = shelf)
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage), data = playing, actions = actions) }
+        compose.onRoot().captureRoboImage("screenshots/albums_widget.png")
+
+        compose.onNodeWithContentDescription("Tocar Pôr do Sol").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("spotify:album:a1"), played)
+        compose.onNodeWithContentDescription("Voltar 15 segundos").performClick()
+        compose.onNodeWithContentDescription("Avançar 15 segundos").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(-15_000L, 15_000L), jumps)
+        compose.onNodeWithContentDescription("Repetir", substring = true).performClick()
+        compose.waitForIdle()
+        assertEquals(1, repeats)
+
+        // what comes next, the song playing lit
+        compose.onNodeWithText("A seguir").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/albums_widget_queue.png")
+    }
+
+    /** No album yet, in another colour and font, without its glass. */
+    @Test
+    fun albumsWidgetEmptyStyled() {
+        val look = WidgetLook(tint = WidgetTint.Cyan, font = ClockFont.Rounded, card = false)
+        val withPage = albumsPage(look)
+        val idle = data.copy(media = MediaState(hasAccess = true))
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage), data = idle) }
+        compose.onNodeWithText("Adicione álbuns do Spotify").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/albums_widget_empty.png")
+    }
+
+    /** Every widget can have its own look: colour, font, glass and the parts it shows. */
+    @Test
+    fun styledWidgets() {
+        fun part(kind: WidgetKind, key: String) = WidgetParts.of(kind).first { it.key == key }
+        val clock = WidgetLook(tint = WidgetTint.Orange, font = ClockFont.Serif, digits = ClockColor.Sunset)
+            .withPart(part(WidgetKind.Clock, "event"), false)
+        val weather = WidgetLook(tint = WidgetTint.Cyan, font = ClockFont.Rounded, digits = ClockColor.Ocean)
+        val analog = WidgetLook(tint = WidgetTint.Green)
+            .withPart(part(WidgetKind.AnalogClock, "seconds"), true)
+            .withPart(part(WidgetKind.AnalogClock, "numbers"), true)
+        val battery = WidgetLook(card = false, font = ClockFont.Future, digits = ClockColor.White)
+            .withPart(part(WidgetKind.Battery, "label"), false)
+        val forecast = WidgetLook(tint = WidgetTint.Pink, font = ClockFont.Mono)
+        val search = WidgetLook(tint = WidgetTint.Neutral, glass = 0.1f).withPart(part(WidgetKind.Search, "lens"), false)
+        var id = 6000L
+        fun item(kind: WidgetKind, look: WidgetLook) = WidgetItem.BuiltIn(id++, kind, look = look.toJson())
+        val page = HomePage(
+            listOf(
+                WidgetRow(id++, 0f, 160f, listOf(item(WidgetKind.Clock, clock), item(WidgetKind.Weather, weather))),
+                WidgetRow(id++, 18f, 160f, listOf(item(WidgetKind.AnalogClock, analog), item(WidgetKind.Battery, battery))),
+                WidgetRow(id++, 18f, 132f, listOf(item(WidgetKind.Forecast, forecast))),
+                WidgetRow(id++, 18f, 64f, listOf(item(WidgetKind.Search, search))),
+            ),
+        )
+        val withPage = layout.copy(pages = layout.pages + page)
+        render { Home(it, page = withPage.pages.size - 1, model = model(withPage)) }
+        compose.onRoot().captureRoboImage("screenshots/styled_widgets.png")
+    }
+
+    /** The sheet where a widget gets its look, with the widget changing above. */
+    @Test
+    fun widgetLookSheet() {
+        val item = WidgetItem.BuiltIn(7000L, WidgetKind.Weather)
+        var look by mutableStateOf(WidgetLook())
+        render {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                WidgetLookContent(
+                    kind = item.kind,
+                    look = look,
+                    homeGlass = LauncherSettings().homeGlass,
+                    preview = { modifier -> WidgetPreview(item, look, data, modifier) },
+                ) { next -> look = next }
+            }
+        }
+        compose.onNodeWithContentDescription("Cor ${WidgetTint.Orange.title}").performClick()
+        compose.waitForIdle()
+        assertEquals(WidgetTint.Orange, look.tint)
+        compose.onNodeWithContentDescription("Fonte Redonda").performClick()
+        compose.waitForIdle()
+        assertEquals(ClockFont.Rounded, look.font)
+        compose.onRoot().captureRoboImage("screenshots/widget_look_sheet.png")
+        compose.onNodeWithText("Cidade").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse(look.shows(WidgetKind.Weather, "city"))
+        compose.onRoot().captureRoboImage("screenshots/widget_look_sheet_2.png")
+    }
+
+    /** The albums of the widget: adding one, the one playing, the shelf. */
+    @Test
+    fun albumsSheet() {
+        var added = ""
+        render {
+            Home(it)
+            GlassSheet(value = Unit, onDismiss = {}, bottomInset = 24.dp) {
+                AlbumsContent(
+                    albums = shelf,
+                    media = data.media.copy(title = "Luz da Rua", artist = "Cidade", album = "Neon", albumArtist = "Cidade"),
+                    adding = false,
+                    actions = object : AlbumsSheetActions {
+                        override fun add(text: String) {
+                            added = text
+                        }
+                    },
+                )
+            }
+        }
+        compose.onRoot().captureRoboImage("screenshots/albums_sheet.png")
+        compose.onNodeWithText("Ou cole o link aqui").assertExists()
     }
 }
