@@ -5,8 +5,8 @@ relógio, clima, bateria, música (com a letra acompanhando), timer, água,
 pesquisa do Google, agenda, previsão, notas, widgets de outros apps, apps em blocos de vidro e dock. Apps e widgets mudam de
 lugar arrastando com o dedo, dá para redimensionar e trocar tudo, e o vidro se
 ajusta a qualquer papel de parede. A gaveta organiza os apps em pastas por
-categoria (como a Biblioteca de Apps do iPhone), os botões de volume mostram
-uma barra de vidro no estilo do iPhone e uma ilha preta em volta da câmera
+categoria (como a Biblioteca de Apps do), os botões de volume mostram
+uma barra de vidro no estilo  e uma ilha preta em volta da câmera
 mostra a música, as chamadas e os timers por cima de qualquer app. Funciona no
 Android 8.0 ou mais novo.
 
@@ -73,7 +73,7 @@ um pouco quando tocado.
 ## Gaveta de apps (Biblioteca)
 
 Deslizando para cima, os apps aparecem em **pastas de vidro por categoria**,
-duas por linha, como a Biblioteca de Apps do iPhone:
+duas por linha, como a Biblioteca de Apps 
 
 - **Sugestões** (os apps que você mais abre ultimamente) e **Adições
   Recentes** (os últimos instalados) vêm primeiro; depois Social,
@@ -169,7 +169,7 @@ baixo** dá para voltar a abrir a barra do Android em vez da central.
 ### Central completa (puxe de novo)
 
 Com as notificações abertas, **puxe para baixo mais uma vez**: a central de
-controle completa desce por cima, como a do iPhone. As notificações afundam e
+controle completa desce por cima, como a do  As notificações afundam e
 desfocam atrás, e os módulos chegam um depois do outro, com uma mola. Ela tem:
 
 - **Conexões** num bloco só: modo avião, dados, Wi‑Fi e Bluetooth.
@@ -221,7 +221,7 @@ baixo. Dá para mudar, vendo o relógio mudar na hora:
   *Estêncil*;
 - o **peso** (de bem fino a bem grosso), o **tamanho** e o **esticar** (os
   números ficam altos e estreitos, como o relógio da tela de bloqueio do
-  iPhone; deixe a linha do widget mais alta para aproveitar);
+  deixe a linha do widget mais alta para aproveitar);
 - a **cor**: lavanda, branco, pôr do sol, oceano, menta, ouro ou rosa;
 - e se mostra os **segundos**, a **data** em cima e o **cartão de vidro** atrás.
 
@@ -288,7 +288,7 @@ também.
 
 ### Movimento
 
-As animações usam molas, como no iPhone: começam com a velocidade do dedo e
+As animações usam molas, como no começam com a velocidade do dedo e
 assentam sem tremer.
 
 - Os **painéis** sobem com uma mola. Para fechar, **puxe para baixo**: pela
@@ -306,7 +306,7 @@ assentam sem tremer.
   *Deslizar*, as linhas chegam uma depois da outra: a página que entra traz
   primeiro os widgets do topo, e a que sai leva primeiro os apps de baixo.
   Antes da primeira página e depois da última, as páginas **cedem como
-  borracha** e voltam ao soltar, como no iPhone (no lugar do esticar do
+  borracha** e voltam ao soltar, como no (no lugar do esticar do
   Android).
 - **Rolagem da gaveta** (Biblioteca, lista A–Z e grade): no fim da lista, ela
   cede como borracha. Uma rolagem rápida que bate no começo ou no fim passa um
@@ -379,10 +379,10 @@ Só o nome da música, o do artista e a duração são enviados, e só enquanto 
 um widget de letra na tela inicial. Cada letra encontrada (ou não) fica
 guardada no celular, então uma música é buscada uma vez só.
 
-## Volume estilo iPhone
+## Volume clean
 
 Na tela inicial, os botões de volume mostram uma **barra de vidro** no lado da
-tela, perto dos botões, como no iPhone: ela enche de baixo para cima conforme
+tela, perto dos botões, como em outro OS: ela enche de baixo para cima conforme
 o volume, estica um pouco quando você passa do máximo ou do mínimo, e dá para
 **arrastar o dedo nela** para ajustar. Ela some sozinha. Em **Configurações →
 Volume** você escolhe o lado (esquerda ou direita) e a **cor da barra**
@@ -416,10 +416,10 @@ Durante chamadas, com a tela apagada, em apps de câmera e despertador (onde os
 botões tiram foto ou adiam o alarme) e quando a música toca em outro aparelho
 (Spotify Connect, Chromecast), os botões continuam com a função normal.
 
-## Ilha (estilo iPhone)
+## Ilha 
 
 Uma **ilha preta em volta da câmera da frente**, por cima de qualquer app,
-como a do iPhone. Ela fica pequena mostrando o que está acontecendo e se
+. Ela fica pequena mostrando o que está acontecendo e se
 transforma com uma animação de mola:
 
 - **Música:** a capa do álbum de um lado e barrinhas dançando do outro. Depois
